@@ -1,13 +1,12 @@
 import React, { useEffect, useState } from 'react';
 import { AlertCircle, Loader2, Search as SearchIcon } from 'lucide-react';
-import { SAMPLE_TRACKS } from '../data/mockTracks';
 import { usePlayer } from '../context/PlayerContext';
 import { hasYouTubeApiKey, searchYouTubeTracks } from '../services/youtube';
 import SongRow from '../components/SongRow';
 
 export default function Search() {
-  const { searchQuery, setSearchQuery } = usePlayer();
-  const [results, setResults] = useState(SAMPLE_TRACKS);
+  const { searchQuery, setSearchQuery, learnFromText } = usePlayer();
+  const [results, setResults] = useState([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
 
@@ -16,21 +15,14 @@ export default function Search() {
   useEffect(() => {
     const trimmed = searchQuery.trim();
     if (!trimmed) {
-      setResults(SAMPLE_TRACKS);
+      setResults([]);
       setError('');
       setLoading(false);
       return;
     }
 
     if (!apiConfigured) {
-      const q = trimmed.toLowerCase();
-      setResults(
-        SAMPLE_TRACKS.filter(
-          (track) =>
-            track.title.toLowerCase().includes(q) ||
-            track.channel_title.toLowerCase().includes(q)
-        )
-      );
+      setResults([]);
       setError('MISSING_API_KEY');
       return;
     }
@@ -40,6 +32,7 @@ export default function Search() {
       setLoading(true);
       setError('');
       try {
+        learnFromText(trimmed);
         const tracks = await searchYouTubeTracks(trimmed, controller.signal);
         setResults(tracks);
       } catch (err) {
@@ -64,9 +57,7 @@ export default function Search() {
         <div>
           <h1 className="text-xl font-bold text-white">Search Music</h1>
           <p className="text-sm text-zinc-400">
-            {apiConfigured
-              ? 'Live YouTube Data API v3 search'
-              : 'Add VITE_YOUTUBE_API_KEY in .env for live YouTube search (showing sample catalog)'}
+            Search songs, artists, and music videos.
           </p>
         </div>
         {searchQuery && (
@@ -108,7 +99,9 @@ export default function Search() {
         <div className="flex flex-col items-center justify-center rounded-2xl border border-dashed border-white/10 py-16 text-center">
           <SearchIcon className="mb-3 h-10 w-10 text-zinc-600" />
           <p className="text-sm font-medium text-zinc-300">
-            No results found for &ldquo;{searchQuery}&rdquo;
+            {searchQuery.trim()
+              ? `No results found for “${searchQuery}”`
+              : 'Search for any song, artist, or video'}
           </p>
           <p className="mt-1 text-xs text-zinc-500">Try a different song name or artist.</p>
         </div>

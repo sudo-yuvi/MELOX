@@ -1,6 +1,5 @@
-import { INITIAL_PLAYLISTS, SAMPLE_TRACKS } from '../data/mockTracks';
-
 const KEYS = {
+  USER: 'melox_user_v1',
   FAVOURITES: 'melox_favourites_v1',
   PLAYLISTS: 'melox_playlists_v1',
   HISTORY: 'melox_history_v1',
@@ -9,8 +8,12 @@ const KEYS = {
 
 const DEFAULT_SETTINGS = {
   theme: 'dark',
-  bravePath: '',
-  preferBraveHandoff: false,
+  displayName: '',
+  age: '',
+  preferredLanguages: ['Hindi'],
+  learnedLanguages: [],
+  recentQueries: [],
+  onboardingComplete: false,
 };
 
 function readJson(key, fallback) {
@@ -36,22 +39,33 @@ function writeJson(key, value) {
 }
 
 export const storage = {
+  getUser() {
+    return readJson(KEYS.USER, null);
+  },
+  saveUser(user) {
+    if (!user) {
+      localStorage.removeItem(KEYS.USER);
+    } else {
+      writeJson(KEYS.USER, user);
+    }
+  },
+
   getFavourites() {
-    return readJson(KEYS.FAVOURITES, [SAMPLE_TRACKS[0], SAMPLE_TRACKS[1]]);
+    return readJson(KEYS.FAVOURITES, []);
   },
   saveFavourites(items) {
     writeJson(KEYS.FAVOURITES, items);
   },
 
   getPlaylists() {
-    return readJson(KEYS.PLAYLISTS, INITIAL_PLAYLISTS);
+    return readJson(KEYS.PLAYLISTS, []);
   },
   savePlaylists(playlists) {
     writeJson(KEYS.PLAYLISTS, playlists);
   },
 
   getHistory() {
-    return readJson(KEYS.HISTORY, [SAMPLE_TRACKS[0], SAMPLE_TRACKS[4]]);
+    return readJson(KEYS.HISTORY, []);
   },
   saveHistory(items) {
     writeJson(KEYS.HISTORY, items);

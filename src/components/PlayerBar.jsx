@@ -1,14 +1,24 @@
-import React from 'react';
+import React, { useEffect } from 'react';
 import {
   Heart,
   Pause,
   Play,
+  Repeat,
+  Repeat1,
+  Shuffle,
   SkipBack,
   SkipForward,
   Volume2,
   VolumeX,
 } from 'lucide-react';
 import { usePlayer } from '../context/PlayerContext';
+
+function formatTime(totalSeconds) {
+  const secs = Math.max(0, Math.floor(totalSeconds || 0));
+  const mins = Math.floor(secs / 60);
+  const rem = secs % 60;
+  return `${mins}:${String(rem).padStart(2, '0')}`;
+}
 
 export default function PlayerBar() {
   const {
@@ -21,13 +31,41 @@ export default function PlayerBar() {
     setVolume,
     isMuted,
     setIsMuted,
-    progress,
-    setProgress,
+    currentTime,
+    duration,
+    seekTo,
+    playerError,
+    isShuffled,
+    toggleShuffle,
+    repeatMode,
+    cycleRepeatMode,
     isFavourite,
     toggleFavourite,
   } = usePlayer();
 
+  useEffect(() => {
+    const onKeyDown = (e) => {
+      const tag = e.target?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || e.target?.isContentEditable) return;
+      if (e.code === 'Space') {
+        e.preventDefault();
+        togglePlay();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [togglePlay]);
+
+  const RepeatIcon = repeatMode === 'one' ? Repeat1 : Repeat;
+  const repeatTitle =
+    repeatMode === 'off'
+      ? 'Repeat: Off'
+      : repeatMode === 'all'
+        ? 'Repeat: All'
+        : 'Repeat: One';
+
   const liked = currentTrack ? isFavourite(currentTrack.youtube_video_id) : false;
+  const maxSeconds = duration > 0 ? duration : 100;
 
   return (
     <footer className="flex h-22 shrink-0 items-center justify-between gap-6 border-t border-white/10 bg-[#0b0b0f] px-6">
@@ -41,7 +79,13 @@ export default function PlayerBar() {
             />
             <div className="min-w-0 flex-1">
               <p className="truncate text-sm font-semibold text-white">{currentTrack.title}</p>
-              <p className="truncate text-xs text-zinc-400">{currentTrack.channel_title}</p>
+              <p className="truncate text-xs text-zinc-400">
+                {playerError ? (
+                  <span className="text-amber-400">{playerError}</span>
+                ) : (
+                  currentTrack.channel_title
+                )}
+              </p>
             </div>
             <button
               onClick={() => toggleFavourite(currentTrack)}
@@ -60,6 +104,17 @@ export default function PlayerBar() {
 
       <div className="flex max-w-xl flex-1 flex-col items-center gap-1.5">
         <div className="flex items-center gap-4">
+          <button
+            onClick={toggleShuffle}
+            title={isShuffled ? 'Shuffle: On' : 'Shuffle: Off'}
+            aria-label="Toggle shuffle"
+            className={`rounded-full p-1.5 transition hover:bg-white/10 ${
+              isShuffled ? 'text-emerald-400' : 'text-zinc-400 hover:text-white'
+            }`}
+          >
+            <Shuffle className="h-4 w-4" />
+          </button>
+
           <button
             onClick={playPrevious}
             aria-label="Previous track"
@@ -87,23 +142,35 @@ export default function PlayerBar() {
           >
             <SkipForward className="h-4 w-4 fill-current" />
           </button>
+
+          <button
+            onClick={cycleRepeatMode}
+            title={repeatTitle}
+            aria-label={repeatTitle}
+            className={`rounded-full p-1.5 transition hover:bg-white/10 ${
+              repeatMode !== 'off' ? 'text-emerald-400' : 'text-zinc-400 hover:text-white'
+            }`}
+          >
+            <RepeatIcon className="h-4 w-4" />
+          </button>
         </div>
 
         <div className="flex w-full items-center gap-2.5">
-          <span className="w-9 text-right text-[11px] tabular-nums text-zinc-500">
-            0:{String(Math.floor((progress / 100) * 59)).padStart(2, '0')}
+          <span className="w-10 text-right text-[11px] tabular-nums text-zinc-500">
+            {formatTime(currentTime)}
           </span>
           <input
             type="range"
             min={0}
-            max={100}
-            value={progress}
-            onChange={(e) => setProgress(Number(e.target.value))}
+            max={maxSeconds}
+            value={Math.min(currentTime, maxSeconds)}
+            onChange={(e) => seekTo(Number(e.target.value))}
+            disabled={!currentTrack || duration <= 0}
             aria-label="Playback progress"
-            className="h-1 flex-1 cursor-pointer accent-emerald-500"
+            className="h-1 flex-1 cursor-pointer accent-emerald-500 disabled:cursor-default"
           />
-          <span className="w-9 text-[11px] tabular-nums text-zinc-500">
-            {currentTrack?.duration || '0:00'}
+          <span className="w-10 text-[11px] tabular-nums text-zinc-500">
+            {duration > 0 ? formatTime(duration) : currentTrack?.duration || '0:00'}
           </span>
         </div>
       </div>

@@ -1,12 +1,12 @@
 import React, { useState } from 'react';
 import {
   Disc3,
-  Globe,
   Heart,
   History,
   Home,
   Library,
   ListMusic,
+  LogOut,
   Plus,
   Search,
   Settings,
@@ -14,14 +14,14 @@ import {
 import { usePlayer } from '../context/PlayerContext';
 
 export default function Sidebar() {
-  const { activePage, selectedPlaylistId, navigate, playlists, createPlaylist } = usePlayer();
+  const { user, logout, activePage, selectedPlaylistId, navigate, playlists, createPlaylist } =
+    usePlayer();
   const [isCreating, setIsCreating] = useState(false);
   const [newName, setNewName] = useState('');
 
   const navItems = [
     { id: 'home', label: 'Home', icon: Home },
     { id: 'search', label: 'Search', icon: Search },
-    { id: 'youtube', label: 'YouTube Web', icon: Globe },
     { id: 'library', label: 'Your Library', icon: Library },
     { id: 'history', label: 'History', icon: History },
     { id: 'settings', label: 'Settings', icon: Settings },
@@ -133,6 +133,37 @@ export default function Sidebar() {
           );
         })}
       </div>
+
+      {user && (
+        <div className="mt-3 flex items-center justify-between gap-2 rounded-xl border border-white/10 bg-white/5 p-2.5">
+          <div className="flex min-w-0 items-center gap-2.5">
+            {user.picture ? (
+              <img
+                src={user.picture}
+                alt={user.name}
+                className="h-8 w-8 shrink-0 rounded-full object-cover"
+              />
+            ) : (
+              <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-emerald-500/20 text-xs font-bold text-emerald-300">
+                {(user.name || 'U')[0].toUpperCase()}
+              </div>
+            )}
+            <div className="min-w-0">
+              <p className="truncate text-xs font-semibold text-white">{user.name}</p>
+              <p className="truncate text-[11px] text-zinc-400">{user.email}</p>
+            </div>
+          </div>
+
+          <button
+            onClick={logout}
+            title="Sign out"
+            aria-label="Sign out"
+            className="shrink-0 rounded-lg p-1.5 text-zinc-400 transition hover:bg-red-500/10 hover:text-red-400"
+          >
+            <LogOut className="h-4 w-4" />
+          </button>
+        </div>
+      )}
     </aside>
   );
 }

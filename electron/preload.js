@@ -7,4 +7,5 @@ contextBridge.exposeInMainWorld('melox', {
   openInBrave: (videoId, customPath) => ipcRenderer.invoke('app:open-in-brave', videoId, customPath),
   openUrlInBrave: (targetUrl, customPath) =>
     ipcRenderer.invoke('app:open-url-in-brave', targetUrl, customPath),
+  loginWithGoogle: () => ipcRenderer.invoke('auth:google-login'),
 });

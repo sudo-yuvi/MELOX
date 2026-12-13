@@ -3,17 +3,34 @@ import { PlayerProvider, usePlayer } from './context/PlayerContext';
 import Sidebar from './components/Sidebar';
 import Topbar from './components/Topbar';
 import PlayerBar from './components/PlayerBar';
-import YouTubePlayer from './components/YouTubePlayer';
+import YouTubeEmbed from './components/YouTubeEmbed';
 import Home from './pages/Home';
 import Search from './pages/Search';
 import Library from './pages/Library';
 import Playlist from './pages/Playlist';
 import History from './pages/History';
 import Settings from './pages/Settings';
-import YouTubeWeb from './pages/YouTubeWeb';
+import Login from './pages/Login';
+import Onboarding from './pages/Onboarding';
 
 function MainContent() {
-  const { activePage } = usePlayer();
+  const { user, authLoading, settings, activePage } = usePlayer();
+
+  if (authLoading) {
+    return (
+      <div className="flex h-screen w-screen items-center justify-center bg-[#09090b] text-sm text-zinc-400">
+        Loading MELOX...
+      </div>
+    );
+  }
+
+  if (!user) {
+    return <Login />;
+  }
+
+  if (!settings.onboardingComplete) {
+    return <Onboarding />;
+  }
 
   const renderPage = () => {
     switch (activePage) {
@@ -21,8 +38,6 @@ function MainContent() {
         return <Home />;
       case 'search':
         return <Search />;
-      case 'youtube':
-        return <YouTubeWeb />;
       case 'library':
         return <Library />;
       case 'playlist':
@@ -42,12 +57,12 @@ function MainContent() {
         <Sidebar />
         <div className="flex min-w-0 flex-1 flex-col">
           <Topbar />
-          <main className={`flex-1 overflow-y-auto ${activePage === 'youtube' ? 'p-0' : 'p-6'}`}>
+          <main className="flex-1 overflow-y-auto p-6">
             {renderPage()}
           </main>
         </div>
       </div>
-      {activePage !== 'youtube' && <YouTubePlayer />}
+      <YouTubeEmbed />
       <PlayerBar />
     </div>
   );

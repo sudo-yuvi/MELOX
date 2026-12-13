@@ -58,7 +58,7 @@ platform and design can be changed before implementation.
 
 ### 4.3 Playback
 
--   Official YouTube player and built-in sandboxed YouTube / YT Music web view (no API key required for browsing)
+-   Official YouTube player
 -   Play and pause
 -   Seek, volume, and mute controls where supported
 -   Next and previous controls for the app's queue
@@ -98,11 +98,10 @@ platform and design can be changed before implementation.
 1.  **Home:** discovery sections and recently played items.
 2.  **Search:** search field, filters, and result list.
 3.  **Now Playing:** official player and playback controls.
-4.  **YouTube Web:** built-in sandboxed YouTube / YT Music view.
-5.  **Your Library:** playlists and favourites.
-6.  **Playlist Details:** playlist contents and management.
-7.  **History:** recently played items.
-8.  **Settings:** appearance, storage, and browser options.
+4.  **Your Library:** playlists and favourites.
+5.  **Playlist Details:** playlist contents and management.
+6.  **History:** recently played items.
+7.  **Settings:** appearance, storage, and browser options.
 
 ## 7. Suggested Project Structure
 
