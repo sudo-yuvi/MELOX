@@ -7,4 +7,5 @@ release/
 *.log
 *.sqlite
 *.db
+*.apk
 .DS_Store

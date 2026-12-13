@@ -189,6 +189,36 @@ export function PlayerProvider({ children }) {
     };
   }, []);
 
+  useEffect(() => {
+    if (!supabase) return;
+
+    window.handleMeloxOAuthUrl = async (rawUrl) => {
+      if (!rawUrl || typeof rawUrl !== 'string') return;
+      try {
+        const parsed = new URL(rawUrl);
+        const hashParams = new URLSearchParams(parsed.hash.replace(/^#/, ''));
+        const accessToken = hashParams.get('access_token');
+        const refreshToken = hashParams.get('refresh_token');
+        const code = parsed.searchParams.get('code');
+
+        if (accessToken && refreshToken) {
+          await supabase.auth.setSession({
+            access_token: accessToken,
+            refresh_token: refreshToken,
+          });
+        } else if (code) {
+          await supabase.auth.exchangeCodeForSession(code);
+        }
+      } catch {
+        // Ignore malformed callback URLs
+      }
+    };
+
+    return () => {
+      delete window.handleMeloxOAuthUrl;
+    };
+  }, []);
+
   const syncProfileToCloud = (nextSettings, uid) => {
     if (!supabase || !uid) return;
     supabase
@@ -208,9 +238,12 @@ export function PlayerProvider({ children }) {
 
   const loginWithGoogle = async () => {
     if (supabase) {
-      const redirectTo = window.location.origin.startsWith('http')
-        ? window.location.origin
-        : undefined;
+      const isCapacitorNative = Boolean(window.Capacitor?.isNativePlatform?.());
+      const redirectTo = isCapacitorNative
+        ? 'com.melox.app://auth-callback'
+        : window.location.origin.startsWith('http')
+          ? window.location.origin
+          : undefined;
       const { error } = await supabase.auth.signInWithOAuth({
         provider: 'google',
         options: {
