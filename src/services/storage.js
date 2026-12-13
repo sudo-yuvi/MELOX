@@ -1,0 +1,68 @@
+import { INITIAL_PLAYLISTS, SAMPLE_TRACKS } from '../data/mockTracks';
+
+const KEYS = {
+  FAVOURITES: 'melox_favourites_v1',
+  PLAYLISTS: 'melox_playlists_v1',
+  HISTORY: 'melox_history_v1',
+  SETTINGS: 'melox_settings_v1',
+};
+
+const DEFAULT_SETTINGS = {
+  theme: 'dark',
+  bravePath: '',
+  preferBraveHandoff: false,
+};
+
+function readJson(key, fallback) {
+  try {
+    const raw = localStorage.getItem(key);
+    if (!raw) return fallback;
+    return JSON.parse(raw);
+  } catch {
+    return fallback;
+  }
+}
+
+function writeJson(key, value) {
+  try {
+    localStorage.setItem(key, JSON.stringify(value));
+  } catch {
+    // Ignore storage quota errors in fallback local storage
+  }
+}
+
+export const storage = {
+  getFavourites() {
+    return readJson(KEYS.FAVOURITES, [SAMPLE_TRACKS[0], SAMPLE_TRACKS[1]]);
+  },
+  saveFavourites(items) {
+    writeJson(KEYS.FAVOURITES, items);
+  },
+
+  getPlaylists() {
+    return readJson(KEYS.PLAYLISTS, INITIAL_PLAYLISTS);
+  },
+  savePlaylists(playlists) {
+    writeJson(KEYS.PLAYLISTS, playlists);
+  },
+
+  getHistory() {
+    return readJson(KEYS.HISTORY, [SAMPLE_TRACKS[0], SAMPLE_TRACKS[4]]);
+  },
+  saveHistory(items) {
+    writeJson(KEYS.HISTORY, items);
+  },
+
+  getSettings() {
+    return { ...DEFAULT_SETTINGS, ...readJson(KEYS.SETTINGS, {}) };
+  },
+  saveSettings(settings) {
+    writeJson(KEYS.SETTINGS, settings);
+  },
+
+  clearAll() {
+    localStorage.removeItem(KEYS.FAVOURITES);
+    localStorage.removeItem(KEYS.PLAYLISTS);
+    localStorage.removeItem(KEYS.HISTORY);
+  },
+};
