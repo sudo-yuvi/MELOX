@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Heart, ListMusic, Loader2, Music, Search } from 'lucide-react';
+import { Download, Heart, ListMusic, Loader2, Music, Search } from 'lucide-react';
 import { usePlayer } from '../context/PlayerContext';
 import { fetchPersonalizedMusic, hasYouTubeApiKey } from '../services/youtube';
 import SongCard from '../components/SongCard';
@@ -47,13 +47,17 @@ export default function Home() {
         setLoading(false);
       });
 
-    return () => controller.abort();
+    const isWebBrowser = !window.melox && !window.Capacitor?.isNativePlatform?.();
+
+  return () => controller.abort();
   }, [
     apiConfigured,
     preferredLanguages.join(','),
     learnedLanguages.join(','),
     recentQueries.join(','),
   ]);
+
+  const isWebBrowser = !window.melox && !window.Capacitor?.isNativePlatform?.();
 
   return (
     <div className="space-y-8">
@@ -98,6 +102,17 @@ export default function Home() {
                 {playlists.length} {playlists.length === 1 ? 'Playlist' : 'Playlists'}
               </span>
             </button>
+            {isWebBrowser && (
+              <a
+                href="https://github.com/sudo-yuvi/MELOX/releases/latest/download/MELOX.apk"
+                target="_blank"
+                rel="noreferrer"
+                className="flex items-center gap-2 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-4 py-2.5 text-sm font-medium text-emerald-300 backdrop-blur-sm transition hover:bg-emerald-500/20"
+              >
+                <Download className="h-4 w-4" />
+                <span>Download APK</span>
+              </a>
+            )}
           </div>
         </div>
       </section>

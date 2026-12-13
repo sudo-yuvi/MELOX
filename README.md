@@ -18,37 +18,6 @@ A modern Windows desktop music-discovery and playback application built with **E
 - **Frontend:** React 19, Vite, Tailwind CSS v4, Lucide React
 - **Music Discovery & Playback:** YouTube Data API v3 & Official YouTube IFrame Player API
 
-## Getting Started
-
-### 1. Install Dependencies
-
-```bash
-npm install
-```
-
-### 2. Configure YouTube API Key (for Live Search)
-
-Copy `.env.example` to `.env` and add your YouTube Data API v3 key:
-
-```env
-VITE_YOUTUBE_API_KEY=your_youtube_data_api_key_here
-```
-
-### 3. Run the App
-
-- **Development mode (Vite hot reload + Electron):**
-  ```bash
-  npm run dev
-  ```
-- **Production build + Electron launch:**
-  ```bash
-  npm start
-  ```
-- **Build web bundle only:**
-  ```bash
-  npm run build
-  ```
-
 ## Project Structure
 
 ```text

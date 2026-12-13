@@ -5,6 +5,9 @@ on:
     branches: [main]
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   build-apk:
     runs-on: ubuntu-latest
@@ -43,9 +46,18 @@ jobs:
           cd android
           chmod +x gradlew
           ./gradlew assembleDebug
+          cp app/build/outputs/apk/debug/app-debug.apk ../MELOX.apk
 
-      - name: Upload MELOX APK
+      - name: Upload MELOX APK Artifact
         uses: actions/upload-artifact@v4
         with:
           name: MELOX-APK
-          path: android/app/build/outputs/apk/debug/app-debug.apk
+          path: MELOX.apk
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: latest
+          name: MELOX Android APK
+          body: Latest Android APK build for MELOX.
+          files: MELOX.apk

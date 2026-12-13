@@ -1,5 +1,5 @@
 import React from 'react';
-import { LogOut, Music2, Sparkles, User } from 'lucide-react';
+import { Download, LogOut, Music2, Sparkles, User } from 'lucide-react';
 import { usePlayer } from '../context/PlayerContext';
 import LanguageSelector from '../components/LanguageSelector';
 
@@ -106,6 +106,26 @@ export default function Settings() {
           </div>
         )}
       </section>
+
+      {!window.melox && !window.Capacitor?.isNativePlatform?.() && (
+        <section className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-white/10 bg-zinc-900/50 p-5">
+          <div>
+            <h2 className="text-sm font-semibold text-white">MELOX Android App</h2>
+            <p className="text-xs text-zinc-400">
+              Download the latest Android APK directly from GitHub Releases.
+            </p>
+          </div>
+          <a
+            href="https://github.com/sudo-yuvi/MELOX/releases/latest/download/MELOX.apk"
+            target="_blank"
+            rel="noreferrer"
+            className="inline-flex items-center gap-2 rounded-xl bg-emerald-500 px-4 py-2 text-xs font-semibold text-zinc-950 transition hover:bg-emerald-400"
+          >
+            <Download className="h-3.5 w-3.5" />
+            <span>Download APK</span>
+          </a>
+        </section>
+      )}
     </div>
   );
 }
