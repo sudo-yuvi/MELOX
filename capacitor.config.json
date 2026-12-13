@@ -3,6 +3,7 @@
   "appName": "MELOX",
   "webDir": "dist",
   "server": {
+    "url": "https://melox-gules.vercel.app",
     "androidScheme": "https"
   }
 }

@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import { PlayerProvider, usePlayer } from './context/PlayerContext';
 import Sidebar from './components/Sidebar';
 import Topbar from './components/Topbar';
@@ -13,6 +13,44 @@ import History from './pages/History';
 import Settings from './pages/Settings';
 import Login from './pages/Login';
 import Onboarding from './pages/Onboarding';
+
+const APP_VERSION = '0.1.0';
+
+function UpdateBanner() {
+  const [updateInfo, setUpdateInfo] = useState(null);
+
+  useEffect(() => {
+    const isNativeOrDesktop = Boolean(window.melox || window.Capacitor?.isNativePlatform?.());
+    if (!isNativeOrDesktop) return;
+
+    fetch('https://melox-gules.vercel.app/version.json', { cache: 'no-store' })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (data?.version && data.version !== APP_VERSION && data.apkUrl) {
+          setUpdateInfo(data);
+        }
+      })
+      .catch(() => {});
+  }, []);
+
+  if (!updateInfo) return null;
+
+  return (
+    <div className="flex items-center justify-between gap-3 border-b border-emerald-500/30 bg-emerald-500/15 px-4 py-2 text-xs text-emerald-200">
+      <span>
+        New MELOX update available (v{updateInfo.version})
+      </span>
+      <a
+        href={updateInfo.apkUrl}
+        target="_blank"
+        rel="noreferrer"
+        className="shrink-0 rounded-full bg-emerald-500 px-3 py-1 font-semibold text-zinc-950 hover:bg-emerald-400"
+      >
+        Update Now
+      </a>
+    </div>
+  );
+}
 
 function MainContent() {
   const { user, authLoading, settings, activePage } = usePlayer();
@@ -54,6 +92,7 @@ function MainContent() {
 
   return (
     <div className="flex h-dvh w-screen flex-col overflow-hidden bg-[#09090b] text-zinc-100">
+      <UpdateBanner />
       <div className="flex min-h-0 flex-1">
         <Sidebar />
         <div className="flex min-w-0 flex-1 flex-col">
