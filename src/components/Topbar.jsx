@@ -16,7 +16,7 @@ export default function Topbar() {
   const { activePage } = usePlayer();
 
   return (
-    <header className="flex h-14 shrink-0 items-center justify-between gap-3 border-b border-white/10 bg-[#0d0d11]/80 px-4 backdrop-blur-md md:h-16 md:gap-4 md:px-6">
+    <header className="flex min-h-14 shrink-0 items-center justify-between gap-3 border-b border-white/10 bg-[#0d0d11]/80 px-4 pt-[env(safe-area-inset-top)] backdrop-blur-md md:h-16 md:gap-4 md:px-6">
       <div className="flex shrink-0 items-center gap-2 md:gap-3">
         <span className="hidden text-xs font-medium uppercase tracking-wider text-zinc-500 sm:inline">
           MELOX

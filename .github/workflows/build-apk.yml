@@ -61,3 +61,4 @@ jobs:
           name: MELOX Android APK
           body: Latest Android APK build for MELOX.
           files: MELOX.apk
+          make_latest: true

@@ -5,7 +5,6 @@ import android.net.Uri;
 import android.os.Bundle;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
-import androidx.activity.EdgeToEdge;
 import com.getcapacitor.BridgeActivity;
 import org.json.JSONObject;
 
@@ -14,7 +13,6 @@ public class MainActivity extends BridgeActivity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-        EdgeToEdge.enable(this);
 
         if (this.bridge != null && this.bridge.getWebView() != null) {
             WebView webView = this.bridge.getWebView();
@@ -23,6 +21,16 @@ public class MainActivity extends BridgeActivity {
         }
 
         handleDeepLink(getIntent());
+    }
+
+    @Override
+    public void onPause() {
+        super.onPause();
+        if (this.bridge != null && this.bridge.getWebView() != null) {
+            WebView webView = this.bridge.getWebView();
+            webView.onResume();
+            webView.resumeTimers();
+        }
     }
 
     @Override
