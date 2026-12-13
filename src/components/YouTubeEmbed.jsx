@@ -45,12 +45,19 @@ export default function YouTubeEmbed() {
   const isPlayingRef = useRef(isPlaying);
   isPlayingRef.current = isPlaying;
 
+  const lastSwitchAtRef = useRef(0);
+
   const videoId = currentTrack?.youtube_video_id;
+
+  useEffect(() => {
+    loadYouTubeIframeApi();
+  }, []);
 
   useEffect(() => {
     if (!videoId || !containerRef.current) return;
     let cancelled = false;
     setPlayerError('');
+    lastSwitchAtRef.current = Date.now();
 
     loadYouTubeIframeApi().then((YT) => {
       if (cancelled || !containerRef.current) return;
@@ -59,6 +66,7 @@ export default function YouTubeEmbed() {
       if (existing && typeof existing.loadVideoById === 'function') {
         if (isPlayingRef.current) {
           existing.loadVideoById(videoId);
+          existing.playVideo?.();
         } else {
           existing.cueVideoById(videoId);
         }
@@ -101,7 +109,13 @@ export default function YouTubeEmbed() {
                 const dur = event.target.getDuration?.() || 0;
                 if (dur > 0) setDuration(dur);
               } else if (event.data === YT.PlayerState.PAUSED) {
-                setIsPlaying(false);
+                if (document.hidden && isPlayingRef.current) {
+                  event.target.playVideo?.();
+                  return;
+                }
+                if (Date.now() - lastSwitchAtRef.current > 1500) {
+                  setIsPlaying(false);
+                }
               } else if (event.data === YT.PlayerState.ENDED) {
                 trackEndedRef.current();
               }
@@ -170,12 +184,28 @@ export default function YouTubeEmbed() {
     };
   }, []);
 
+  useEffect(() => {
+    const onVisibilityChange = () => {
+      const player = playerInstanceRef.current;
+      if (!player || typeof player.playVideo !== 'function') return;
+      if (isPlayingRef.current) {
+        setTimeout(() => {
+          if (isPlayingRef.current) {
+            player.playVideo();
+          }
+        }, 120);
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    return () => document.removeEventListener('visibilitychange', onVisibilityChange);
+  }, []);
+
   if (!currentTrack) return null;
 
   return (
     <div
       aria-hidden="true"
-      className="pointer-events-none fixed bottom-0 left-0 h-px w-px overflow-hidden opacity-0"
+      className="pointer-events-none fixed bottom-0 left-0 h-[2px] w-[2px] overflow-hidden"
     >
       <div ref={containerRef} className="h-full w-full" />
     </div>

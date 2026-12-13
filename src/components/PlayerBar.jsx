@@ -12,6 +12,7 @@ import {
   VolumeX,
 } from 'lucide-react';
 import { usePlayer } from '../context/PlayerContext';
+import PlaylistPicker from './PlaylistPicker';
 
 function formatTime(totalSeconds) {
   const secs = Math.max(0, Math.floor(totalSeconds || 0));
@@ -68,41 +69,48 @@ export default function PlayerBar() {
   const maxSeconds = duration > 0 ? duration : 100;
 
   return (
-    <footer className="flex h-22 shrink-0 items-center justify-between gap-6 border-t border-white/10 bg-[#0b0b0f] px-6">
-      <div className="flex w-72 min-w-0 items-center gap-3">
+    <footer className="flex shrink-0 flex-col justify-between gap-2 border-t border-white/10 bg-[#0b0b0f] px-3 py-2.5 md:h-22 md:flex-row md:items-center md:gap-6 md:px-6 md:py-0">
+      <div className="flex min-w-0 items-center justify-between gap-2 md:w-72 md:justify-start md:gap-3">
         {currentTrack ? (
           <>
-            <img
-              src={currentTrack.thumbnail_url}
-              alt={currentTrack.title}
-              className="h-12 w-16 shrink-0 rounded-md object-cover shadow"
-            />
-            <div className="min-w-0 flex-1">
-              <p className="truncate text-sm font-semibold text-white">{currentTrack.title}</p>
-              <p className="truncate text-xs text-zinc-400">
-                {playerError ? (
-                  <span className="text-amber-400">{playerError}</span>
-                ) : (
-                  currentTrack.channel_title
-                )}
-              </p>
+            <div className="flex min-w-0 flex-1 items-center gap-2.5 md:gap-3">
+              <img
+                src={currentTrack.thumbnail_url}
+                alt={currentTrack.title}
+                className="h-10 w-14 shrink-0 rounded-md object-cover shadow md:h-12 md:w-16"
+              />
+              <div className="min-w-0 flex-1">
+                <p className="truncate text-xs font-semibold text-white md:text-sm">
+                  {currentTrack.title}
+                </p>
+                <p className="truncate text-[11px] text-zinc-400 md:text-xs">
+                  {playerError ? (
+                    <span className="text-amber-400">{playerError}</span>
+                  ) : (
+                    currentTrack.channel_title
+                  )}
+                </p>
+              </div>
             </div>
-            <button
-              onClick={() => toggleFavourite(currentTrack)}
-              aria-label="Toggle favourite"
-              className={`rounded-md p-1.5 transition ${
-                liked ? 'text-emerald-400' : 'text-zinc-400 hover:text-white'
-              }`}
-            >
-              <Heart className={`h-4 w-4 ${liked ? 'fill-current' : ''}`} />
-            </button>
+            <div className="flex shrink-0 items-center gap-0.5">
+              <button
+                onClick={() => toggleFavourite(currentTrack)}
+                aria-label="Toggle favourite"
+                className={`rounded-md p-1.5 transition ${
+                  liked ? 'text-emerald-400' : 'text-zinc-400 hover:text-white'
+                }`}
+              >
+                <Heart className={`h-4 w-4 ${liked ? 'fill-current' : ''}`} />
+              </button>
+              <PlaylistPicker track={currentTrack} align="right" direction="up" />
+            </div>
           </>
         ) : (
           <p className="text-xs text-zinc-500">Select a song to start playing</p>
         )}
       </div>
 
-      <div className="flex max-w-xl flex-1 flex-col items-center gap-1.5">
+      <div className="flex w-full max-w-xl flex-1 flex-col items-center gap-1.5">
         <div className="flex items-center gap-4">
           <button
             onClick={toggleShuffle}
@@ -126,7 +134,7 @@ export default function PlayerBar() {
           <button
             onClick={togglePlay}
             aria-label={isPlaying ? 'Pause' : 'Play'}
-            className="flex h-9 w-9 items-center justify-center rounded-full bg-white text-zinc-950 transition hover:scale-105"
+            className="flex h-8 w-8 items-center justify-center rounded-full bg-white text-zinc-950 transition hover:scale-105 md:h-9 md:w-9"
           >
             {isPlaying ? (
               <Pause className="h-4 w-4 fill-current" />
@@ -155,8 +163,8 @@ export default function PlayerBar() {
           </button>
         </div>
 
-        <div className="flex w-full items-center gap-2.5">
-          <span className="w-10 text-right text-[11px] tabular-nums text-zinc-500">
+        <div className="flex w-full items-center gap-2">
+          <span className="w-9 text-right text-[11px] tabular-nums text-zinc-500 md:w-10">
             {formatTime(currentTime)}
           </span>
           <input
@@ -169,7 +177,7 @@ export default function PlayerBar() {
             aria-label="Playback progress"
             className="h-1 flex-1 cursor-pointer accent-emerald-500 disabled:cursor-default"
           />
-          <span className="w-10 text-[11px] tabular-nums text-zinc-500">
+          <span className="w-9 text-[11px] tabular-nums text-zinc-500 md:w-10">
             {duration > 0 ? formatTime(duration) : currentTrack?.duration || '0:00'}
           </span>
         </div>

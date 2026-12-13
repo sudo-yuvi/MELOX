@@ -3,6 +3,7 @@ import { PlayerProvider, usePlayer } from './context/PlayerContext';
 import Sidebar from './components/Sidebar';
 import Topbar from './components/Topbar';
 import PlayerBar from './components/PlayerBar';
+import MobileNav from './components/MobileNav';
 import YouTubeEmbed from './components/YouTubeEmbed';
 import Home from './pages/Home';
 import Search from './pages/Search';
@@ -52,18 +53,19 @@ function MainContent() {
   };
 
   return (
-    <div className="flex h-screen w-screen flex-col overflow-hidden bg-[#09090b] text-zinc-100">
+    <div className="flex h-dvh w-screen flex-col overflow-hidden bg-[#09090b] text-zinc-100">
       <div className="flex min-h-0 flex-1">
         <Sidebar />
         <div className="flex min-w-0 flex-1 flex-col">
           <Topbar />
-          <main className="flex-1 overflow-y-auto p-6">
+          <main className="flex-1 overflow-y-auto p-4 md:p-6">
             {renderPage()}
           </main>
         </div>
       </div>
       <YouTubeEmbed />
       <PlayerBar />
+      <MobileNav />
     </div>
   );
 }

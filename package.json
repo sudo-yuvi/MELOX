@@ -10,9 +10,13 @@
     "dev": "concurrently -k \"npm run dev:vite\" \"npm run dev:electron\"",
     "build": "vite build",
     "preview": "vite preview",
-    "start": "npm run build && electron ."
+    "start": "npm run build && electron .",
+    "android:sync": "npm run build && npx cap sync android"
   },
   "dependencies": {
+    "@capacitor/android": "^9.2.0",
+    "@capacitor/cli": "^9.2.0",
+    "@capacitor/core": "^9.2.0",
     "@supabase/supabase-js": "^2.120.0",
     "lucide-react": "^0.511.0",
     "react": "^19.1.0",

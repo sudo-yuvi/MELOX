@@ -1,11 +1,11 @@
 import React, { useEffect, useState } from 'react';
-import { Heart, ListMusic, Loader2, Music, Search, Sparkles } from 'lucide-react';
+import { Heart, ListMusic, Loader2, Music, Search } from 'lucide-react';
 import { usePlayer } from '../context/PlayerContext';
 import { fetchPersonalizedMusic, hasYouTubeApiKey } from '../services/youtube';
 import SongCard from '../components/SongCard';
 
 export default function Home() {
-  const { user, settings, history, playlists, favourites, navigate } = usePlayer();
+  const { settings, history, playlists, favourites, navigate } = usePlayer();
   const [discoveryTracks, setDiscoveryTracks] = useState([]);
   const [loading, setLoading] = useState(false);
   const apiConfigured = hasYouTubeApiKey();
@@ -21,8 +21,6 @@ export default function Home() {
   const activeLanguageLabels = preferredLanguages.includes('All')
     ? ['All Languages', ...learnedLanguages]
     : Array.from(new Set([...preferredLanguages, ...learnedLanguages]));
-
-  const displayName = settings.displayName?.trim() || user?.name?.split(' ')[0] || '';
 
   useEffect(() => {
     if (!apiConfigured) return;
@@ -57,45 +55,34 @@ export default function Home() {
     recentQueries.join(','),
   ]);
 
-  const hour = new Date().getHours();
-  const greeting =
-    hour < 12 ? 'Good morning' : hour < 18 ? 'Good afternoon' : 'Good evening';
-
   return (
     <div className="space-y-8">
-      <section className="relative overflow-hidden rounded-2xl border border-emerald-500/20 bg-gradient-to-br from-emerald-950/70 via-zinc-900/95 to-zinc-950 p-7 shadow-xl shadow-black/30">
-        <div className="pointer-events-none absolute -top-20 -right-16 h-64 w-64 rounded-full bg-emerald-500/15 blur-3xl" />
-        <div className="pointer-events-none absolute -bottom-24 left-1/3 h-56 w-56 rounded-full bg-teal-500/10 blur-3xl" />
+      <section className="relative overflow-hidden rounded-3xl border border-white/10 bg-gradient-to-br from-emerald-950/60 via-[#0d0d12] to-zinc-950 p-7 shadow-2xl shadow-black/40">
+        <div className="pointer-events-none absolute -top-24 -right-20 h-72 w-72 rounded-full bg-emerald-500/15 blur-3xl" />
+        <div className="pointer-events-none absolute -bottom-24 left-1/4 h-60 w-60 rounded-full bg-teal-500/10 blur-3xl" />
 
         <div className="relative flex flex-col justify-between gap-6 lg:flex-row lg:items-center">
-          <div className="space-y-2.5">
-            <div className="inline-flex items-center gap-2 rounded-full border border-emerald-400/20 bg-emerald-500/10 px-3 py-1 text-xs font-medium text-emerald-300 backdrop-blur-sm">
-              <Sparkles className="h-3.5 w-3.5" />
-              <span>
-                {greeting}
-                {displayName ? `, ${displayName}` : ''} &middot; MELOX
-              </span>
-            </div>
-            <h1 className="bg-gradient-to-r from-white via-zinc-100 to-emerald-200 bg-clip-text text-2xl font-bold tracking-tight text-transparent sm:text-3xl">
-              Your personal music space
+          <div className="space-y-2">
+            <h1 className="bg-gradient-to-r from-white via-zinc-100 to-emerald-300 bg-clip-text text-2xl font-bold tracking-tight text-transparent sm:text-3xl">
+              Your music, your vibe
             </h1>
             <p className="max-w-xl text-sm text-zinc-400">
-              Search tracks, build playlists, and keep your listening history organized in one
-              clean desktop player.
+              Discover tracks tailored to your taste, build playlists, and enjoy seamless
+              playback.
             </p>
           </div>
 
           <div className="flex flex-wrap items-center gap-3">
             <button
               onClick={() => navigate('search')}
-              className="flex items-center gap-2 rounded-xl bg-emerald-500 px-4 py-2.5 text-sm font-semibold text-zinc-950 shadow-lg shadow-emerald-500/20 transition hover:bg-emerald-400"
+              className="flex items-center gap-2 rounded-full bg-emerald-500 px-5 py-2.5 text-sm font-semibold text-zinc-950 shadow-lg shadow-emerald-500/20 transition hover:scale-[1.02] hover:bg-emerald-400"
             >
               <Search className="h-4 w-4" />
               <span>Explore Music</span>
             </button>
             <button
               onClick={() => navigate('library')}
-              className="flex items-center gap-2 rounded-xl border border-white/10 bg-white/5 px-4 py-2.5 text-sm font-medium text-white backdrop-blur-sm transition hover:border-white/20 hover:bg-white/10"
+              className="flex items-center gap-2 rounded-full border border-white/10 bg-white/5 px-4 py-2.5 text-sm font-medium text-white backdrop-blur-sm transition hover:border-white/20 hover:bg-white/10"
             >
               <Heart className="h-4 w-4 text-emerald-400" />
               <span>
@@ -104,7 +91,7 @@ export default function Home() {
             </button>
             <button
               onClick={() => navigate('library')}
-              className="flex items-center gap-2 rounded-xl border border-white/10 bg-white/5 px-4 py-2.5 text-sm font-medium text-white backdrop-blur-sm transition hover:border-white/20 hover:bg-white/10"
+              className="flex items-center gap-2 rounded-full border border-white/10 bg-white/5 px-4 py-2.5 text-sm font-medium text-white backdrop-blur-sm transition hover:border-white/20 hover:bg-white/10"
             >
               <ListMusic className="h-4 w-4 text-emerald-400" />
               <span>

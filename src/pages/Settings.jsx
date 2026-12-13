@@ -1,10 +1,10 @@
 import React from 'react';
-import { Check, Music2, Sparkles, User } from 'lucide-react';
+import { LogOut, Music2, Sparkles, User } from 'lucide-react';
 import { usePlayer } from '../context/PlayerContext';
-import { MUSIC_LANGUAGES } from '../services/youtube';
+import LanguageSelector from '../components/LanguageSelector';
 
 export default function Settings() {
-  const { user, settings, updateSettings } = usePlayer();
+  const { user, logout, settings, updateSettings } = usePlayer();
 
   const selectedLanguages = Array.isArray(settings.preferredLanguages)
     ? settings.preferredLanguages
@@ -12,23 +12,6 @@ export default function Settings() {
   const learnedLanguages = Array.isArray(settings.learnedLanguages)
     ? settings.learnedLanguages
     : [];
-
-  const toggleLanguage = (lang) => {
-    if (lang === 'All') {
-      updateSettings({ preferredLanguages: ['All'] });
-      return;
-    }
-
-    const withoutAll = selectedLanguages.filter((item) => item !== 'All');
-    const exists = withoutAll.includes(lang);
-    const next = exists
-      ? withoutAll.filter((item) => item !== lang)
-      : [...withoutAll, lang];
-
-    updateSettings({
-      preferredLanguages: next.length > 0 ? next : ['All'],
-    });
-  };
 
   return (
     <div className="max-w-2xl space-y-6">
@@ -40,9 +23,21 @@ export default function Settings() {
       </div>
 
       <section className="space-y-4 rounded-2xl border border-white/10 bg-zinc-900/50 p-5">
-        <div className="flex items-center gap-2 text-sm font-semibold text-white">
-          <User className="h-4 w-4 text-emerald-400" />
-          <span>Profile</span>
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2 text-sm font-semibold text-white">
+            <User className="h-4 w-4 text-emerald-400" />
+            <span>Profile</span>
+          </div>
+          {user && (
+            <button
+              type="button"
+              onClick={logout}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-red-500/20 bg-red-500/10 px-3 py-1.5 text-xs font-medium text-red-300 transition hover:bg-red-500/20"
+            >
+              <LogOut className="h-3.5 w-3.5" />
+              <span>Sign Out</span>
+            </button>
+          )}
         </div>
 
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
@@ -73,35 +68,24 @@ export default function Settings() {
       </section>
 
       <section className="space-y-4 rounded-2xl border border-white/10 bg-zinc-900/50 p-5">
-        <div className="flex items-center gap-2 text-sm font-semibold text-white">
-          <Music2 className="h-4 w-4 text-emerald-400" />
-          <span>Music Language Preferences</span>
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2 text-sm font-semibold text-white">
+            <Music2 className="h-4 w-4 text-emerald-400" />
+            <span>Music Language Preferences</span>
+          </div>
+          <span className="rounded-full bg-emerald-500/15 px-2.5 py-0.5 text-[11px] font-medium text-emerald-300">
+            {selectedLanguages.join(', ')}
+          </span>
         </div>
         <p className="text-xs text-zinc-400">
           Home suggestions will show songs in your selected languages, plus any extra languages
           you search and listen to.
         </p>
 
-        <div className="flex flex-wrap gap-2">
-          {MUSIC_LANGUAGES.map((lang) => {
-            const isSelected = selectedLanguages.includes(lang);
-            return (
-              <button
-                key={lang}
-                type="button"
-                onClick={() => toggleLanguage(lang)}
-                className={`inline-flex items-center gap-1.5 rounded-full border px-3.5 py-1.5 text-xs font-medium transition ${
-                  isSelected
-                    ? 'border-emerald-400/50 bg-emerald-500/20 text-emerald-200'
-                    : 'border-white/10 bg-zinc-950 text-zinc-300 hover:border-white/25 hover:text-white'
-                }`}
-              >
-                {isSelected && <Check className="h-3.5 w-3.5 text-emerald-400" />}
-                <span>{lang}</span>
-              </button>
-            );
-          })}
-        </div>
+        <LanguageSelector
+          selected={selectedLanguages}
+          onChange={(next) => updateSettings({ preferredLanguages: next })}
+        />
 
         {learnedLanguages.length > 0 && (
           <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-white/5 bg-zinc-950/60 px-3.5 py-2.5">

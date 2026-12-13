@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
-import { ArrowRight, Check, Disc3, Music2 } from 'lucide-react';
+import { ArrowRight, Disc3, Music2 } from 'lucide-react';
 import { usePlayer } from '../context/PlayerContext';
-import { MUSIC_LANGUAGES } from '../services/youtube';
+import LanguageSelector from '../components/LanguageSelector';
 
 export default function Onboarding() {
   const { user, settings, updateSettings } = usePlayer();
@@ -12,17 +12,6 @@ export default function Onboarding() {
       ? settings.preferredLanguages
       : ['Hindi']
   );
-
-  const toggleLanguage = (lang) => {
-    if (lang === 'All') {
-      setLanguages(['All']);
-      return;
-    }
-    const withoutAll = languages.filter((item) => item !== 'All');
-    const exists = withoutAll.includes(lang);
-    const next = exists ? withoutAll.filter((item) => item !== lang) : [...withoutAll, lang];
-    setLanguages(next.length > 0 ? next : ['All']);
-  };
 
   const handleSubmit = (e) => {
     e.preventDefault();
@@ -89,26 +78,7 @@ export default function Onboarding() {
             <span>Select Music Language Preferences</span>
           </div>
 
-          <div className="flex flex-wrap gap-2">
-            {MUSIC_LANGUAGES.map((lang) => {
-              const isSelected = languages.includes(lang);
-              return (
-                <button
-                  key={lang}
-                  type="button"
-                  onClick={() => toggleLanguage(lang)}
-                  className={`inline-flex items-center gap-1.5 rounded-full border px-3.5 py-1.5 text-xs font-medium transition ${
-                    isSelected
-                      ? 'border-emerald-400/50 bg-emerald-500/20 text-emerald-200'
-                      : 'border-white/10 bg-zinc-950 text-zinc-300 hover:border-white/25 hover:text-white'
-                  }`}
-                >
-                  {isSelected && <Check className="h-3.5 w-3.5 text-emerald-400" />}
-                  <span>{lang}</span>
-                </button>
-              );
-            })}
-          </div>
+          <LanguageSelector selected={languages} onChange={setLanguages} defaultOpen />
         </div>
 
         <button

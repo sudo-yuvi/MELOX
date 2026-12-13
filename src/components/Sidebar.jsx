@@ -39,7 +39,7 @@ export default function Sidebar() {
   };
 
   return (
-    <aside className="flex h-full w-64 shrink-0 flex-col border-r border-white/10 bg-[#0d0d11] p-4">
+    <aside className="hidden h-full w-64 shrink-0 flex-col border-r border-white/10 bg-[#0d0d11] p-4 md:flex">
       <div className="mb-6 flex items-center gap-3 px-2">
         <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-gradient-to-br from-emerald-400 to-teal-600 text-zinc-950 shadow-lg shadow-emerald-500/20">
           <Disc3 className="h-5 w-5" />

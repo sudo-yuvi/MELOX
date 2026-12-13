@@ -61,6 +61,47 @@ export function PlayerProvider({ children }) {
     storage.saveSettings(settings);
   }, [settings]);
 
+  useEffect(() => {
+    if (typeof navigator === 'undefined' || !('mediaSession' in navigator)) return;
+    if (!currentTrack) {
+      navigator.mediaSession.metadata = null;
+      return;
+    }
+
+    if (typeof window.MediaMetadata === 'function') {
+      navigator.mediaSession.metadata = new window.MediaMetadata({
+        title: currentTrack.title || 'MELOX',
+        artist: currentTrack.channel_title || 'YouTube',
+        album: 'MELOX',
+        artwork: currentTrack.thumbnail_url
+          ? [{ src: currentTrack.thumbnail_url, sizes: '480x360', type: 'image/jpeg' }]
+          : [],
+      });
+    }
+
+    navigator.mediaSession.playbackState = isPlaying ? 'playing' : 'paused';
+
+    const handlers = {
+      play: () => setIsPlaying(true),
+      pause: () => setIsPlaying(false),
+      previoustrack: () => playPrevious(),
+      nexttrack: () => playNext(),
+      seekto: (details) => {
+        if (typeof details?.seekTime === 'number') {
+          seekTo(details.seekTime);
+        }
+      },
+    };
+
+    for (const [action, handler] of Object.entries(handlers)) {
+      try {
+        navigator.mediaSession.setActionHandler(action, handler);
+      } catch {
+        // Ignore unsupported MediaSession actions
+      }
+    }
+  }, [currentTrack, isPlaying, queue, isShuffled]);
+
   const loadCloudData = async (authUser) => {
     if (!supabase || !authUser) return;
     const uid = authUser.id;
