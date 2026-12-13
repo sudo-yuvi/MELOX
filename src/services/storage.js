@@ -17,7 +17,11 @@ function readJson(key, fallback) {
   try {
     const raw = localStorage.getItem(key);
     if (!raw) return fallback;
-    return JSON.parse(raw);
+    const parsed = JSON.parse(raw);
+    if (Array.isArray(fallback)) {
+      return Array.isArray(parsed) ? parsed : fallback;
+    }
+    return parsed && typeof parsed === 'object' ? parsed : fallback;
   } catch {
     return fallback;
   }

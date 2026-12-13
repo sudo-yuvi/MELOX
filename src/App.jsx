@@ -48,10 +48,46 @@ function MainContent() {
   );
 }
 
+class ErrorBoundary extends React.Component {
+  constructor(props) {
+    super(props);
+    this.state = { error: null };
+  }
+
+  static getDerivedStateFromError(error) {
+    return { error };
+  }
+
+  render() {
+    if (this.state.error) {
+      return (
+        <div className="flex h-screen w-screen flex-col items-center justify-center bg-[#09090b] p-6 text-center text-zinc-100">
+          <h1 className="text-lg font-bold text-red-400">MELOX encountered a display error</h1>
+          <p className="mt-2 max-w-lg text-xs text-zinc-400">
+            {this.state.error?.message || String(this.state.error)}
+          </p>
+          <button
+            onClick={() => {
+              localStorage.clear();
+              window.location.reload();
+            }}
+            className="mt-4 rounded-lg bg-emerald-500 px-4 py-2 text-xs font-semibold text-zinc-950 hover:bg-emerald-400"
+          >
+            Reset Local Data &amp; Reload
+          </button>
+        </div>
+      );
+    }
+    return this.props.children;
+  }
+}
+
 export default function App() {
   return (
-    <PlayerProvider>
-      <MainContent />
-    </PlayerProvider>
+    <ErrorBoundary>
+      <PlayerProvider>
+        <MainContent />
+      </PlayerProvider>
+    </ErrorBoundary>
   );
 }

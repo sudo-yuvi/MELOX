@@ -59,35 +59,57 @@ export default function YouTubePlayer() {
         return;
       }
 
-      playerRef.current = new YT.Player(containerRef.current, {
-        videoId,
-        playerVars: {
-          autoplay: isPlaying ? 1 : 0,
-          controls: 1,
-          rel: 0,
-          modestbranding: 1,
-        },
-        events: {
-          onReady: (event) => {
-            event.target.setVolume(volume);
-            if (isMuted) event.target.mute();
+      try {
+        containerRef.current.innerHTML = '';
+        const mountNode = document.createElement('div');
+        mountNode.className = 'h-full w-full';
+        containerRef.current.appendChild(mountNode);
+
+        playerRef.current = new YT.Player(mountNode, {
+          videoId,
+          playerVars: {
+            autoplay: isPlaying ? 1 : 0,
+            controls: 1,
+            rel: 0,
+            modestbranding: 1,
           },
-          onStateChange: (event) => {
-            if (event.data === YT.PlayerState.ENDED) {
-              playNext();
-            }
+          events: {
+            onReady: (event) => {
+              event.target.setVolume(volume);
+              if (isMuted) event.target.mute();
+            },
+            onStateChange: (event) => {
+              if (event.data === YT.PlayerState.ENDED) {
+                playNext();
+              }
+            },
+            onError: () => {
+              setPlayerError('This video cannot be embedded. Try opening it in Brave.');
+            },
           },
-          onError: () => {
-            setPlayerError('This video cannot be embedded. Try opening it in Brave.');
-          },
-        },
-      });
+        });
+      } catch {
+        setPlayerError('Could not initialize YouTube player. Try opening in Brave.');
+      }
     });
 
     return () => {
       cancelled = true;
     };
   }, [videoId]);
+
+  useEffect(() => {
+    return () => {
+      if (playerRef.current && typeof playerRef.current.destroy === 'function') {
+        try {
+          playerRef.current.destroy();
+        } catch {
+          // Ignore cleanup errors
+        }
+        playerRef.current = null;
+      }
+    };
+  }, []);
 
   useEffect(() => {
     const player = playerRef.current;
