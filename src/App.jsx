@@ -10,6 +10,7 @@ import Library from './pages/Library';
 import Playlist from './pages/Playlist';
 import History from './pages/History';
 import Settings from './pages/Settings';
+import YouTubeWeb from './pages/YouTubeWeb';
 
 function MainContent() {
   const { activePage } = usePlayer();
@@ -20,6 +21,8 @@ function MainContent() {
         return <Home />;
       case 'search':
         return <Search />;
+      case 'youtube':
+        return <YouTubeWeb />;
       case 'library':
         return <Library />;
       case 'playlist':
@@ -39,10 +42,12 @@ function MainContent() {
         <Sidebar />
         <div className="flex min-w-0 flex-1 flex-col">
           <Topbar />
-          <main className="flex-1 overflow-y-auto p-6">{renderPage()}</main>
+          <main className={`flex-1 overflow-y-auto ${activePage === 'youtube' ? 'p-0' : 'p-6'}`}>
+            {renderPage()}
+          </main>
         </div>
       </div>
-      <YouTubePlayer />
+      {activePage !== 'youtube' && <YouTubePlayer />}
       <PlayerBar />
     </div>
   );

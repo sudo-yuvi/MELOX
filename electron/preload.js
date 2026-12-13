@@ -5,4 +5,6 @@ contextBridge.exposeInMainWorld('melox', {
   openExternalYouTube: (videoId) => ipcRenderer.invoke('app:open-external-youtube', videoId),
   detectBrave: (customPath) => ipcRenderer.invoke('app:detect-brave', customPath),
   openInBrave: (videoId, customPath) => ipcRenderer.invoke('app:open-in-brave', videoId, customPath),
+  openUrlInBrave: (targetUrl, customPath) =>
+    ipcRenderer.invoke('app:open-url-in-brave', targetUrl, customPath),
 });

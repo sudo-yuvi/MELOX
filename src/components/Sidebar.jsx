@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import {
   Disc3,
+  Globe,
   Heart,
   History,
   Home,
@@ -20,6 +21,7 @@ export default function Sidebar() {
   const navItems = [
     { id: 'home', label: 'Home', icon: Home },
     { id: 'search', label: 'Search', icon: Search },
+    { id: 'youtube', label: 'YouTube Web', icon: Globe },
     { id: 'library', label: 'Your Library', icon: Library },
     { id: 'history', label: 'History', icon: History },
     { id: 'settings', label: 'Settings', icon: Settings },

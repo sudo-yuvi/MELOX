@@ -6,6 +6,7 @@ import SearchBar from './SearchBar';
 const PAGE_TITLES = {
   home: 'Home',
   search: 'Search',
+  youtube: 'YouTube Web',
   library: 'Your Library',
   playlist: 'Playlist',
   history: 'Recently Played',

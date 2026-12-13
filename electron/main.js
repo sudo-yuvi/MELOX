@@ -37,7 +37,24 @@ function createWindow() {
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
+      webviewTag: true,
     },
+  });
+
+  mainWindow.webContents.on('will-attach-webview', (event, webPreferences, params) => {
+    delete webPreferences.preload;
+    webPreferences.nodeIntegration = false;
+    webPreferences.contextIsolation = true;
+
+    try {
+      const parsed = new URL(params.src || '');
+      const allowedHosts = new Set(['www.youtube.com', 'music.youtube.com']);
+      if (parsed.protocol !== 'https:' || !allowedHosts.has(parsed.hostname)) {
+        event.preventDefault();
+      }
+    } catch {
+      event.preventDefault();
+    }
   });
 
   const startUrl = process.env.ELECTRON_START_URL;
@@ -94,6 +111,26 @@ ipcMain.handle('app:open-in-brave', async (_event, videoId, customPath) => {
   const child = spawn(braveExe, [url], { detached: true, stdio: 'ignore' });
   child.unref();
   return { ok: true, usedFallback: false, path: braveExe };
+});
+
+ipcMain.handle('app:open-url-in-brave', async (_event, targetUrl, customPath) => {
+  try {
+    const parsed = new URL(targetUrl);
+    const allowedHosts = new Set(['www.youtube.com', 'music.youtube.com', 'youtu.be']);
+    if (parsed.protocol !== 'https:' || !allowedHosts.has(parsed.hostname)) {
+      return { ok: false, error: 'Only YouTube URLs are allowed' };
+    }
+    const braveExe = findBraveExecutable(customPath);
+    if (!braveExe) {
+      await shell.openExternal(parsed.toString());
+      return { ok: true, usedFallback: true };
+    }
+    const child = spawn(braveExe, [parsed.toString()], { detached: true, stdio: 'ignore' });
+    child.unref();
+    return { ok: true, usedFallback: false, path: braveExe };
+  } catch {
+    return { ok: false, error: 'Invalid URL' };
+  }
 });
 
 app.whenReady().then(() => {
