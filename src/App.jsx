@@ -26,7 +26,8 @@ function UpdateBanner() {
     fetch('https://melox-gules.vercel.app/version.json', { cache: 'no-store' })
       .then((res) => (res.ok ? res.json() : null))
       .then((data) => {
-        if (data?.version && data.version !== APP_VERSION && data.apkUrl) {
+        const installedVersion = window.MeloxNative?.getVersionName?.() || APP_VERSION;
+        if (data?.version && data.version !== installedVersion && data.apkUrl) {
           setUpdateInfo(data);
         }
       })
