@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" fill="none">
+  <defs>
+    <linearGradient id="meloxGrad" x1="12" y1="12" x2="116" y2="116" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#10B981" />
+      <stop offset="55%" stop-color="#14B8A6" />
+      <stop offset="100%" stop-color="#FF6B1A" />
+    </linearGradient>
+  </defs>
+  <rect x="4" y="4" width="120" height="120" rx="32" fill="#111116" stroke="url(#meloxGrad)" stroke-width="4" />
+  <!-- Soundwave + Play/Music Note motif -->
+  <rect x="28" y="50" width="9" height="28" rx="4.5" fill="url(#meloxGrad)" opacity="0.8" />
+  <rect x="44" y="34" width="9" height="60" rx="4.5" fill="url(#meloxGrad)" />
+  <rect x="60" y="44" width="9" height="40" rx="4.5" fill="#FFFFFF" />
+  <rect x="76" y="28" width="9" height="72" rx="4.5" fill="url(#meloxGrad)" />
+  <rect x="92" y="48" width="9" height="32" rx="4.5" fill="url(#meloxGrad)" opacity="0.8" />
+</svg>

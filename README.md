@@ -1,42 +1,26 @@
-# MELOX
+# MELOX Browser
 
-A modern Windows desktop music-discovery and playback application built with **Electron**, **React**, **Vite**, and **Tailwind CSS**, powered by official YouTube search and playback.
+A minimal, single-tab Android browser built natively in Kotlin (`com.melox.browser`) with network/tracker Shields and a media playback foreground service.
 
 ## Features
 
-- **Home & Discovery:** Quick access to recently played tracks, favourites, playlists, and recommended tracks.
-- **Live YouTube Search:** Search songs, artists, and videos via the YouTube Data API v3 (`src/services/youtube.js`), with a sample catalog fallback when no API key is configured.
-- **Official YouTube Player:** Embedded YouTube IFrame Player (`src/components/YouTubePlayer.jsx`) synced with play/pause, next/previous queue controls, volume/mute, and auto-advance.
-- **Playlists, Favourites & History:** Create, rename, and delete playlists, like tracks, and browse your recently played history (persisted locally).
-- **Optional Brave Browser Handoff:** Auto-detects Brave on Windows (`electron/main.js`) and provides an **Open in Brave** action (plus an optional auto-handoff toggle in Settings) to open tracks directly in Brave.
-
-> **Policy & Playback Note:** MELOX uses the official YouTube embedded player and supported YouTube APIs. It does not download audio or bypass YouTube ads or platform restrictions. Brave Shields only operates inside the Brave browser itself—not inside Electron's embedded player—and ad-free playback is not guaranteed.
-
-## Tech Stack
-
-- **Desktop Shell:** Electron (`contextIsolation: true`, `nodeIntegration: false`, `sandbox: true`)
-- **Frontend:** React 19, Vite, Tailwind CSS v4, Lucide React
-- **Music Discovery & Playback:** YouTube Data API v3 & Official YouTube IFrame Player API
+- **Single-Tab Interface:** Clean dark toolbar with Back, Forward, Reload, URL/Search bar, and loading progress bar.
+- **Shields Ad & Tracker Blocking:** Blocks known ad/tracker domains in `shouldInterceptRequest`, strips tracking query parameters (`utm_*`, `fbclid`, `gclid`), and shows a live blocked-request counter with an on/off toggle.
+- **Media Playback Service:** Runs a `mediaPlayback` Foreground Service with `MediaSession` lock-screen/notification controls, `PARTIAL_WAKE_LOCK`, `WifiLock`, and audio focus handling (`stopWithTask="false"`).
 
 ## Project Structure
 
 ```text
 MELOX/
-├── electron/
-│   ├── main.js          # Electron main process & Brave IPC handlers
-│   └── preload.js       # Scoped contextBridge API (window.melox)
-├── src/
-│   ├── components/      # Sidebar, Topbar, SearchBar, SongCard, SongRow, PlayerBar, YouTubePlayer
-│   ├── context/         # PlayerContext (queue, playback, library, settings)
-│   ├── data/            # Sample tracks & initial playlists
-│   ├── pages/           # Home, Search, Library, Playlist, History, Settings
-│   ├── services/        # YouTube Data API v3 & local storage persistence
-│   ├── styles/          # Tailwind CSS entry
-│   ├── App.jsx
-│   └── main.jsx
-├── .env.example
-├── index.html
-├── package.json
-├── plan.md              # Project blueprint & roadmap
-└── vite.config.js
+├── android/
+│   └── app/src/main/java/com/melox/browser/
+│       ├── BrowserActivity.kt
+│       ├── shields/
+│       │   └── ShieldsBlocker.kt
+│       └── media/
+│           ├── PlaybackService.kt
+│           └── MediaNotification.kt
+├── .github/workflows/build-apk.yml
+├── plan.md
+└── README.md
 ```

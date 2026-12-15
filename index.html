@@ -1,21 +1,734 @@
 <!doctype html>
-<html lang="en" class="dark">
+<html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-    <meta name="theme-color" content="#09090b" />
-    <meta name="apple-mobile-web-app-capable" content="yes" />
-    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
-    <link rel="manifest" href="/manifest.webmanifest" />
-    <link rel="icon" type="image/svg+xml" href="/icon.svg" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>MELOX — Minimal Android Browser</title>
     <meta
-      http-equiv="Content-Security-Policy"
-      content="default-src 'self'; script-src 'self' 'unsafe-inline' https://www.youtube.com https://s.ytimg.com; style-src 'self' 'unsafe-inline'; img-src 'self' data: https://i.ytimg.com https://yt3.ggpht.com https://lh3.googleusercontent.com; frame-src https://www.youtube.com https://www.youtube-nocookie.com; connect-src 'self' https://www.googleapis.com https://*.supabase.co wss://*.supabase.co https://melox-gules.vercel.app ws://localhost:* http://localhost:*;"
+      name="description"
+      content="MELOX is a minimal, single-tab Android browser with built-in Shields and foreground media playback in a 4.11 MB APK."
     />
-    <title>MELOX</title>
+    <link rel="icon" type="image/svg+xml" href="./logo.svg" />
+    <style>
+      :root {
+        --bg: #07070a;
+        --surface: rgba(255, 255, 255, 0.03);
+        --surface-2: rgba(255, 255, 255, 0.05);
+        --border: rgba(255, 255, 255, 0.09);
+        --text: #f4f4f5;
+        --muted: #9ca3af;
+        --emerald: #10b981;
+        --orange: #ff6b1a;
+      }
+
+      * {
+        box-sizing: border-box;
+        margin: 0;
+        padding: 0;
+      }
+
+      html {
+        scroll-behavior: smooth;
+      }
+
+      body {
+        font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+        background: var(--bg);
+        color: var(--text);
+        line-height: 1.6;
+        -webkit-font-smoothing: antialiased;
+        overflow-x: hidden;
+      }
+
+      a {
+        color: inherit;
+        text-decoration: none;
+      }
+
+      .ambient {
+        position: fixed;
+        inset: 0;
+        pointer-events: none;
+        background:
+          radial-gradient(900px circle at 20% -5%, rgba(16, 185, 129, 0.14), transparent 55%),
+          radial-gradient(700px circle at 85% 15%, rgba(255, 107, 26, 0.11), transparent 55%);
+        z-index: 0;
+      }
+
+      .wrap {
+        position: relative;
+        z-index: 1;
+        width: 100%;
+        max-width: 1360px;
+        margin: 0 auto;
+        padding: 0 clamp(20px, 4vw, 56px);
+      }
+
+      /* Header */
+      header {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        padding: 20px 0;
+        border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+      }
+
+      .brand {
+        display: inline-flex;
+        align-items: center;
+        gap: 12px;
+        font-weight: 800;
+        font-size: 19px;
+        letter-spacing: -0.02em;
+      }
+
+      .brand svg {
+        width: 36px;
+        height: 36px;
+      }
+
+      .nav-links {
+        display: none;
+        align-items: center;
+        gap: 28px;
+      }
+
+      @media (min-width: 768px) {
+        .nav-links {
+          display: flex;
+        }
+      }
+
+      .nav-link {
+        font-size: 13.5px;
+        font-weight: 500;
+        color: var(--muted);
+        transition: color 0.18s ease;
+      }
+
+      .nav-link:hover {
+        color: var(--text);
+      }
+
+      .nav-right {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+      }
+
+      .nav-btn {
+        padding: 9px 18px;
+        border-radius: 999px;
+        background: rgba(255, 255, 255, 0.08);
+        border: 1px solid var(--border);
+        font-size: 13px;
+        font-weight: 600;
+        transition: 0.2s ease;
+      }
+
+      .nav-btn:hover {
+        background: rgba(255, 255, 255, 0.14);
+        border-color: rgba(255, 255, 255, 0.22);
+      }
+
+      /* Full-Width Split Hero */
+      .hero {
+        padding: 64px 0 56px;
+        display: grid;
+        grid-template-columns: 1fr;
+        gap: 44px;
+        align-items: center;
+      }
+
+      @media (min-width: 960px) {
+        .hero {
+          grid-template-columns: 1.08fr 0.92fr;
+          padding: 80px 0 72px;
+        }
+      }
+
+      .version-tag {
+        display: inline-flex;
+        align-items: center;
+        gap: 8px;
+        padding: 5px 13px;
+        border-radius: 999px;
+        border: 1px solid var(--border);
+        background: var(--surface);
+        color: var(--muted);
+        font-size: 12px;
+        font-weight: 500;
+        margin-bottom: 20px;
+      }
+
+      .dot {
+        width: 7px;
+        height: 7px;
+        border-radius: 50%;
+        background: var(--emerald);
+        box-shadow: 0 0 10px var(--emerald);
+      }
+
+      h1 {
+        font-size: clamp(38px, 5.2vw, 64px);
+        font-weight: 800;
+        letter-spacing: -0.035em;
+        line-height: 1.05;
+        margin-bottom: 18px;
+        background: linear-gradient(180deg, #ffffff 35%, #a1a1aa 100%);
+        -webkit-background-clip: text;
+        -webkit-text-fill-color: transparent;
+      }
+
+      .subtitle {
+        font-size: 17px;
+        color: var(--muted);
+        max-width: 540px;
+        margin-bottom: 30px;
+      }
+
+      .cta-group {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 14px;
+      }
+
+      .btn-download {
+        display: inline-flex;
+        align-items: center;
+        gap: 10px;
+        padding: 14px 28px;
+        border-radius: 999px;
+        background: linear-gradient(135deg, #10b981 0%, #059669 100%);
+        color: #05130e;
+        font-size: 14.5px;
+        font-weight: 700;
+        box-shadow: 0 12px 34px rgba(16, 185, 129, 0.28);
+        transition: transform 0.18s ease, box-shadow 0.18s ease;
+      }
+
+      .btn-download:hover {
+        transform: translateY(-2px);
+        box-shadow: 0 16px 40px rgba(16, 185, 129, 0.4);
+      }
+
+      .btn-secondary {
+        padding: 14px 24px;
+        border-radius: 999px;
+        border: 1px solid var(--border);
+        background: var(--surface);
+        color: var(--muted);
+        font-size: 14.5px;
+        font-weight: 600;
+        transition: 0.18s ease;
+      }
+
+      .btn-secondary:hover {
+        color: var(--text);
+        border-color: rgba(255, 255, 255, 0.22);
+      }
+
+      /* Browser Preview Card */
+      .preview {
+        width: 100%;
+        border-radius: 24px;
+        border: 1px solid var(--border);
+        background: #0d0d12;
+        overflow: hidden;
+        box-shadow: 0 32px 80px rgba(0, 0, 0, 0.65);
+      }
+
+      .preview-bar {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        padding: 13px 16px;
+        border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+        background: #111117;
+      }
+
+      .preview-url {
+        flex: 1;
+        padding: 7px 12px;
+        border-radius: 9px;
+        background: rgba(255, 255, 255, 0.05);
+        font-size: 12.5px;
+        color: var(--muted);
+      }
+
+      .preview-shield {
+        padding: 5px 11px;
+        border-radius: 999px;
+        background: rgba(16, 185, 129, 0.18);
+        color: #34d399;
+        font-size: 11px;
+        font-weight: 700;
+      }
+
+      .preview-canvas {
+        padding: 56px 24px;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 16px;
+        background: radial-gradient(circle at center, rgba(16, 185, 129, 0.09), transparent 68%);
+      }
+
+      .wave {
+        display: flex;
+        align-items: center;
+        gap: 7px;
+        height: 52px;
+      }
+
+      .wave span {
+        width: 6px;
+        border-radius: 999px;
+        background: linear-gradient(180deg, #10b981, #ff6b1a);
+      }
+
+      .preview-caption {
+        font-size: 13px;
+        color: var(--muted);
+        text-align: center;
+      }
+
+      /* Stats Strip */
+      .stats-strip {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+        gap: 16px;
+        padding: 28px;
+        border-radius: 22px;
+        border: 1px solid var(--border);
+        background: var(--surface);
+      }
+
+      .stat-item {
+        text-align: center;
+        padding: 8px;
+      }
+
+      .stat-num {
+        font-size: 28px;
+        font-weight: 800;
+        color: #ffffff;
+        letter-spacing: -0.02em;
+      }
+
+      .stat-num.green {
+        color: #34d399;
+      }
+
+      .stat-num.orange {
+        color: #ff7a1a;
+      }
+
+      .stat-label {
+        font-size: 12.5px;
+        color: var(--muted);
+        margin-top: 2px;
+      }
+
+      /* Sections */
+      .section {
+        padding: 72px 0 0;
+      }
+
+      .section-head {
+        margin-bottom: 32px;
+      }
+
+      .section-head h2 {
+        font-size: clamp(24px, 3vw, 34px);
+        font-weight: 800;
+        letter-spacing: -0.025em;
+        margin-bottom: 8px;
+      }
+
+      .section-head p {
+        font-size: 15px;
+        color: var(--muted);
+      }
+
+      .features {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(250px, 1fr));
+        gap: 18px;
+      }
+
+      .f-card {
+        padding: 26px;
+        border-radius: 20px;
+        border: 1px solid var(--border);
+        background: var(--surface);
+        transition: border-color 0.2s ease, transform 0.2s ease;
+      }
+
+      .f-card:hover {
+        border-color: rgba(255, 255, 255, 0.2);
+        transform: translateY(-3px);
+      }
+
+      .f-label {
+        font-size: 11px;
+        font-weight: 700;
+        text-transform: uppercase;
+        letter-spacing: 0.08em;
+        color: var(--emerald);
+        margin-bottom: 10px;
+      }
+
+      .f-label.orange {
+        color: var(--orange);
+      }
+
+      .f-card h3 {
+        font-size: 17px;
+        font-weight: 700;
+        margin-bottom: 8px;
+      }
+
+      .f-card p {
+        font-size: 14px;
+        color: var(--muted);
+      }
+
+      /* Install Steps */
+      .steps {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+        gap: 18px;
+      }
+
+      .step-card {
+        padding: 26px;
+        border-radius: 20px;
+        border: 1px solid var(--border);
+        background: var(--surface-2);
+      }
+
+      .step-num {
+        display: inline-block;
+        padding: 4px 10px;
+        border-radius: 999px;
+        background: rgba(255, 107, 26, 0.14);
+        color: #ff8c42;
+        font-size: 11px;
+        font-weight: 700;
+        margin-bottom: 12px;
+      }
+
+      .step-card h3 {
+        font-size: 16px;
+        margin-bottom: 6px;
+      }
+
+      .step-card p {
+        font-size: 13.5px;
+        color: var(--muted);
+      }
+
+      /* FAQ */
+      .faq-grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+        gap: 18px;
+      }
+
+      .faq-card {
+        padding: 24px;
+        border-radius: 20px;
+        border: 1px solid var(--border);
+        background: var(--surface);
+      }
+
+      .faq-card h3 {
+        font-size: 15.5px;
+        font-weight: 700;
+        margin-bottom: 8px;
+      }
+
+      .faq-card p {
+        font-size: 13.5px;
+        color: var(--muted);
+      }
+
+      /* Bottom CTA */
+      .bottom-cta {
+        margin-top: 72px;
+        padding: 48px 32px;
+        border-radius: 28px;
+        border: 1px solid rgba(16, 185, 129, 0.25);
+        background: linear-gradient(135deg, rgba(16, 185, 129, 0.12), rgba(255, 107, 26, 0.08));
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: space-between;
+        gap: 24px;
+      }
+
+      .bottom-cta h2 {
+        font-size: clamp(22px, 3vw, 30px);
+        font-weight: 800;
+        margin-bottom: 6px;
+      }
+
+      .bottom-cta p {
+        font-size: 14.5px;
+        color: var(--muted);
+      }
+
+      footer {
+        margin-top: 64px;
+        padding: 28px 0 40px;
+        border-top: 1px solid rgba(255, 255, 255, 0.08);
+        display: flex;
+        flex-wrap: wrap;
+        justify-content: space-between;
+        align-items: center;
+        gap: 12px;
+        font-size: 13px;
+        color: #71717a;
+      }
+    </style>
   </head>
-  <body class="bg-[#09090b] text-zinc-100 antialiased selection:bg-emerald-500/30 selection:text-emerald-200">
-    <div id="root"></div>
-    <script type="module" src="/src/main.jsx"></script>
+  <body>
+    <div class="ambient"></div>
+
+    <div class="wrap">
+      <header>
+        <a href="#" class="brand">
+          <svg viewBox="0 0 128 128" fill="none" aria-hidden="true">
+            <defs>
+              <linearGradient id="g" x1="12" y1="12" x2="116" y2="116" gradientUnits="userSpaceOnUse">
+                <stop offset="0%" stop-color="#10B981" />
+                <stop offset="55%" stop-color="#14B8A6" />
+                <stop offset="100%" stop-color="#FF6B1A" />
+              </linearGradient>
+            </defs>
+            <rect x="4" y="4" width="120" height="120" rx="32" fill="#111116" stroke="url(#g)" stroke-width="5" />
+            <rect x="28" y="50" width="9" height="28" rx="4.5" fill="url(#g)" opacity="0.8" />
+            <rect x="44" y="34" width="9" height="60" rx="4.5" fill="url(#g)" />
+            <rect x="60" y="44" width="9" height="40" rx="4.5" fill="#FFFFFF" />
+            <rect x="76" y="28" width="9" height="72" rx="4.5" fill="url(#g)" />
+            <rect x="92" y="48" width="9" height="32" rx="4.5" fill="url(#g)" opacity="0.8" />
+          </svg>
+          <span>MELOX</span>
+        </a>
+
+        <nav class="nav-links">
+          <a href="#features" class="nav-link">Features</a>
+          <a href="#install" class="nav-link">Install</a>
+          <a href="#faq" class="nav-link">FAQ</a>
+        </nav>
+
+        <div class="nav-right">
+          <a href="https://github.com/sudo-yuvi/MELOX" target="_blank" rel="noreferrer" class="nav-link">
+            GitHub
+          </a>
+          <a
+            href="https://github.com/sudo-yuvi/MELOX/releases/latest/download/MELOX.apk"
+            class="nav-btn"
+          >
+            Download APK
+          </a>
+        </div>
+      </header>
+
+      <section class="hero">
+        <div>
+          <div class="version-tag">
+            <span class="dot"></span>
+            <span>v0.3.0 &middot; Native Android APK &middot; 4.11 MB</span>
+          </div>
+
+          <h1>Fast, quiet, built for media.</h1>
+          <p class="subtitle">
+            MELOX is a minimal, single-tab Android browser built natively in Kotlin with built-in
+            Shields tracker blocking, URL cleaning, and foreground media playback controls.
+          </p>
+
+          <div class="cta-group">
+            <a
+              href="https://github.com/sudo-yuvi/MELOX/releases/latest/download/MELOX.apk"
+              class="btn-download"
+            >
+              <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+                <polyline points="7 10 12 15 17 10" />
+                <line x1="12" y1="15" x2="12" y2="3" />
+              </svg>
+              <span>Download APK (4.11 MB)</span>
+            </a>
+            <a
+              href="https://github.com/sudo-yuvi/MELOX/releases"
+              target="_blank"
+              rel="noreferrer"
+              class="btn-secondary"
+            >
+              Release Notes
+            </a>
+          </div>
+        </div>
+
+        <div class="preview">
+          <div class="preview-bar">
+            <div class="preview-url">melox-gules.vercel.app</div>
+            <div class="preview-shield">Shields 14</div>
+          </div>
+          <div class="preview-canvas">
+            <div class="wave" aria-hidden="true">
+              <span style="height: 20px"></span>
+              <span style="height: 38px"></span>
+              <span style="height: 26px"></span>
+              <span style="height: 48px"></span>
+              <span style="height: 30px"></span>
+              <span style="height: 42px"></span>
+              <span style="height: 22px"></span>
+            </div>
+            <p class="preview-caption">Single tab &middot; Ad &amp; tracker blocking &middot; Lock-screen controls</p>
+          </div>
+        </div>
+      </section>
+
+      <div class="stats-strip">
+        <div class="stat-item">
+          <div class="stat-num orange">4.11 MB</div>
+          <div class="stat-label">Ultra-light APK size</div>
+        </div>
+        <div class="stat-item">
+          <div class="stat-num green">Shields</div>
+          <div class="stat-label">Network &amp; tracker blocking</div>
+        </div>
+        <div class="stat-item">
+          <div class="stat-num">1 Tab</div>
+          <div class="stat-label">Zero tab or feed clutter</div>
+        </div>
+        <div class="stat-item">
+          <div class="stat-num green">Android 8+</div>
+          <div class="stat-label">Native Kotlin performance</div>
+        </div>
+      </div>
+
+      <section id="features" class="section">
+        <div class="section-head">
+          <h2>Designed for distraction-free browsing</h2>
+          <p>Lightweight architecture with privacy and media controls built in.</p>
+        </div>
+
+        <div class="features">
+          <div class="f-card">
+            <div class="f-label">Privacy</div>
+            <h3>Built-in Shields</h3>
+            <p>
+              Blocks ad &amp; analytics hosts at the network layer and strips tracking parameters
+              like <code>utm_*</code>, <code>fbclid</code>, and <code>gclid</code>.
+            </p>
+          </div>
+          <div class="f-card">
+            <div class="f-label orange">Minimal</div>
+            <h3>Single-Tab Focus</h3>
+            <p>
+              Clean address and search bar with Back, Forward, Reload, and a slim progress bar—no
+              cluttered tab switchers or bloated menus.
+            </p>
+          </div>
+          <div class="f-card">
+            <div class="f-label">Playback</div>
+            <h3>Foreground Media Service</h3>
+            <p>
+              Runs a dedicated <code>mediaPlayback</code> service with lock-screen &amp;
+              notification Play/Pause/Stop controls, wake lock, and audio focus.
+            </p>
+          </div>
+          <div class="f-card">
+            <div class="f-label orange">Updates</div>
+            <h3>In-App Update Alerts</h3>
+            <p>
+              Checks for new releases automatically on launch and notifies you whenever a newer
+              <code>MELOX.apk</code> is ready.
+            </p>
+          </div>
+        </div>
+      </section>
+
+      <section id="install" class="section">
+        <div class="section-head">
+          <h2>Install in 3 simple steps</h2>
+          <p>No Play Store account required—install directly on your Android phone.</p>
+        </div>
+
+        <div class="steps">
+          <div class="step-card">
+            <span class="step-num">Step 01</span>
+            <h3>Download MELOX.apk</h3>
+            <p>Tap the Download APK button to save the 4.11 MB installer from GitHub Releases.</p>
+          </div>
+          <div class="step-card">
+            <span class="step-num">Step 02</span>
+            <h3>Allow &amp; Install</h3>
+            <p>Open the downloaded file and allow installation from your browser if prompted.</p>
+          </div>
+          <div class="step-card">
+            <span class="step-num">Step 03</span>
+            <h3>Browse with Shields</h3>
+            <p>Launch MELOX—Shields are active automatically with live blocked-request counts.</p>
+          </div>
+        </div>
+      </section>
+
+      <section id="faq" class="section">
+        <div class="section-head">
+          <h2>Frequently Asked Questions</h2>
+          <p>Quick answers about MELOX Browser.</p>
+        </div>
+
+        <div class="faq-grid">
+          <div class="faq-card">
+            <h3>Why is MELOX only 4.11 MB?</h3>
+            <p>
+              MELOX is written purely in native Kotlin using Android's built-in WebView without
+              heavy JavaScript frameworks or bundled browser engines.
+            </p>
+          </div>
+          <div class="faq-card">
+            <h3>How do I toggle Shields?</h3>
+            <p>
+              Tap the green <strong>Shield</strong> button in the top-right corner of the browser
+              toolbar at any time to turn blocking on or off for a page.
+            </p>
+          </div>
+          <div class="faq-card">
+            <h3>How do app updates work?</h3>
+            <p>
+              When you open MELOX, it checks the latest release version and displays an
+              <strong>Update Now</strong> prompt if a newer APK is published.
+            </p>
+          </div>
+        </div>
+      </section>
+
+      <div class="bottom-cta">
+        <div>
+          <h2>Ready to try MELOX Browser?</h2>
+          <p>Download the latest 4.11 MB Android APK directly from GitHub Releases.</p>
+        </div>
+        <a
+          href="https://github.com/sudo-yuvi/MELOX/releases/latest/download/MELOX.apk"
+          class="btn-download"
+        >
+          <span>Download MELOX APK</span>
+        </a>
+      </div>
+
+      <footer>
+        <span>MELOX Browser &middot; v0.3.0 &middot; com.melox.browser</span>
+        <a href="https://github.com/sudo-yuvi/MELOX" target="_blank" rel="noreferrer">
+          github.com/sudo-yuvi/MELOX
+        </a>
+      </footer>
+    </div>
   </body>
 </html>

@@ -1,7 +1,5 @@
-<?xml version='1.0' encoding='utf-8'?>
+<?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">MELOX</string>
-    <string name="title_activity_main">MELOX</string>
-    <string name="package_name">com.melox.app</string>
-    <string name="custom_url_scheme">com.melox.app</string>
+    <string name="app_name">MELOX Browser</string>
+    <string name="package_name">com.melox.browser</string>
 </resources>
