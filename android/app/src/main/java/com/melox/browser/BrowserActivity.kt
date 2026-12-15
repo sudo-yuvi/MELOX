@@ -28,6 +28,8 @@ import androidx.activity.OnBackPressedCallback
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import com.melox.browser.media.PlaybackService
 import com.melox.browser.shields.ShieldsBlocker
 import org.json.JSONObject
@@ -44,7 +46,7 @@ class BrowserActivity : AppCompatActivity() {
     private lateinit var btnShield: Button
 
     companion object {
-        private const val HOME_URL = "https://melox-gules.vercel.app/"
+        private const val HOME_URL = "https://music.youtube.com/"
         private const val UPDATE_JSON_URL =
             "https://raw.githubusercontent.com/sudo-yuvi/MELOX/main/version.json"
         private const val REQ_NOTIF = 101
@@ -73,6 +75,13 @@ class BrowserActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_browser)
+
+        val rootLayout: View = findViewById(R.id.rootLayout)
+        ViewCompat.setOnApplyWindowInsetsListener(rootLayout) { v, windowInsets ->
+            val insets = windowInsets.getInsets(WindowInsetsCompat.Type.systemBars())
+            v.setPadding(insets.left, insets.top, insets.right, insets.bottom)
+            WindowInsetsCompat.CONSUMED
+        }
 
         webView = findViewById(R.id.webView)
         urlBar = findViewById(R.id.urlBar)
