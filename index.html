@@ -59,18 +59,28 @@
         position: relative;
         z-index: 1;
         width: 100%;
-        max-width: 1360px;
+        max-width: 100%;
         margin: 0 auto;
-        padding: 0 clamp(20px, 4vw, 56px);
+        padding: 0 clamp(20px, 3vw, 48px);
       }
 
       /* Header */
+      .topbar {
+        position: sticky;
+        top: 0;
+        z-index: 20;
+        width: 100%;
+        background: rgba(7, 7, 10, 0.82);
+        backdrop-filter: blur(14px);
+        -webkit-backdrop-filter: blur(14px);
+        border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+      }
+
       header {
         display: flex;
         align-items: center;
         justify-content: space-between;
-        padding: 20px 0;
-        border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+        padding: 16px 0;
       }
 
       .brand {
@@ -267,12 +277,27 @@
       }
 
       .preview-canvas {
+        position: relative;
         padding: 56px 24px;
         display: flex;
         flex-direction: column;
         align-items: center;
         gap: 16px;
         background: radial-gradient(circle at center, rgba(16, 185, 129, 0.09), transparent 68%);
+      }
+
+      .preview-watermark {
+        position: absolute;
+        right: 16px;
+        bottom: 12px;
+        font-size: 11px;
+        font-weight: 700;
+        letter-spacing: 0.08em;
+        background: linear-gradient(90deg, #10b981, #14b8a6, #ff6b1a);
+        -webkit-background-clip: text;
+        -webkit-text-fill-color: transparent;
+        opacity: 0.75;
+        user-select: none;
       }
 
       .wave {
@@ -334,6 +359,7 @@
       /* Sections */
       .section {
         padding: 72px 0 0;
+        scroll-margin-top: 84px;
       }
 
       .section-head {
@@ -492,13 +518,57 @@
         font-size: 13px;
         color: #71717a;
       }
+
+      .watermark {
+        position: fixed;
+        right: 20px;
+        bottom: 16px;
+        z-index: 10;
+        pointer-events: none;
+        user-select: none;
+        display: inline-flex;
+        align-items: center;
+        gap: 7px;
+        padding: 6px 14px;
+        border-radius: 999px;
+        background: rgba(17, 17, 22, 0.72);
+        backdrop-filter: blur(10px);
+        -webkit-backdrop-filter: blur(10px);
+        border: 1px solid rgba(255, 255, 255, 0.1);
+        box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+        font-size: 11.5px;
+        font-weight: 600;
+        letter-spacing: 0.08em;
+        color: rgba(244, 244, 245, 0.7);
+      }
+
+      .watermark-dot {
+        width: 6px;
+        height: 6px;
+        border-radius: 50%;
+        background: linear-gradient(135deg, #10b981, #ff6b1a);
+      }
+
+      .watermark-name {
+        font-weight: 800;
+        letter-spacing: 0.12em;
+        background: linear-gradient(90deg, #10b981, #14b8a6, #ff6b1a);
+        -webkit-background-clip: text;
+        -webkit-text-fill-color: transparent;
+      }
     </style>
   </head>
   <body>
     <div class="ambient"></div>
+    <div class="watermark" aria-hidden="true">
+      <span class="watermark-dot"></span>
+      <span>Crafted by</span>
+      <span class="watermark-name">Yuvraj Singh</span>
+    </div>
 
-    <div class="wrap">
-      <header>
+    <div class="topbar">
+      <div class="wrap">
+        <header>
         <a href="#" class="brand">
           <svg viewBox="0 0 128 128" fill="none" aria-hidden="true">
             <defs>
@@ -535,8 +605,11 @@
             Download APK
           </a>
         </div>
-      </header>
+        </header>
+      </div>
+    </div>
 
+    <div class="wrap">
       <section class="hero">
         <div>
           <div class="version-tag">
@@ -590,6 +663,7 @@
               <span style="height: 22px"></span>
             </div>
             <p class="preview-caption">Ad-free playback &middot; Background mode &middot; Lock-screen artwork &amp; Next/Prev</p>
+            <span class="preview-watermark" aria-hidden="true">Built by Yuvraj Singh</span>
           </div>
         </div>
       </section>
@@ -729,7 +803,7 @@
       </div>
 
       <footer>
-        <span>Melox Player &middot; v0.3.4</span>
+        <span>Melox Player &middot; v0.3.4 &middot; Built with &hearts; by Yuvraj Singh</span>
         <a href="https://github.com/sudo-yuvi/MELOX" target="_blank" rel="noreferrer">
           github.com/sudo-yuvi/MELOX
         </a>
