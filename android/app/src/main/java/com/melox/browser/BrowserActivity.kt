@@ -9,6 +9,7 @@ import android.graphics.Color
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.provider.Settings
 import android.view.KeyEvent
 import android.view.View
 import android.view.inputmethod.EditorInfo
@@ -24,15 +25,19 @@ import android.widget.Button
 import android.widget.EditText
 import android.widget.ImageButton
 import android.widget.ProgressBar
+import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
+import androidx.core.content.FileProvider
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import com.melox.browser.media.PlaybackService
 import com.melox.browser.shields.ShieldsBlocker
 import org.json.JSONObject
+import java.io.File
+import java.io.FileOutputStream
 import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
@@ -309,7 +314,7 @@ class BrowserActivity : AppCompatActivity() {
                                 .setTitle("Update Available (v$remoteVersion)")
                                 .setMessage("A newer version of MELOX Browser is available.")
                                 .setPositiveButton("Update Now") { _, _ ->
-                                    startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(apkUrl)))
+                                    downloadAndInstallUpdate(apkUrl)
                                 }
                                 .setNegativeButton("Later", null)
                                 .show()
@@ -318,6 +323,101 @@ class BrowserActivity : AppCompatActivity() {
                 }
             } catch (_: Exception) {
                 // Ignore offline/update check failures
+            }
+        }
+    }
+
+    private fun downloadAndInstallUpdate(apkUrl: String) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !packageManager.canRequestPackageInstalls()) {
+            Toast.makeText(this, "Allow MELOX to install updates, then try again.", Toast.LENGTH_LONG).show()
+            startActivity(
+                Intent(
+                    Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                    Uri.parse("package:$packageName")
+                )
+            )
+            return
+        }
+
+        val progressDialog = AlertDialog.Builder(this)
+            .setTitle("Downloading Update")
+            .setMessage("Starting download...")
+            .setCancelable(false)
+            .create()
+        progressDialog.show()
+
+        thread {
+            try {
+                var currentUrl = apkUrl
+                var conn: HttpURLConnection
+                var redirects = 0
+                while (true) {
+                    conn = (URL(currentUrl).openConnection() as HttpURLConnection).apply {
+                        instanceFollowRedirects = false
+                        connectTimeout = 15000
+                        readTimeout = 30000
+                    }
+                    val code = conn.responseCode
+                    if (code in 300..399) {
+                        val next = conn.getHeaderField("Location") ?: break
+                        conn.disconnect()
+                        currentUrl = next
+                        if (++redirects > 6) break
+                    } else {
+                        break
+                    }
+                }
+
+                if (conn.responseCode !in 200..299) {
+                    throw RuntimeException("HTTP ${conn.responseCode}")
+                }
+
+                val totalBytes = conn.contentLengthLong
+                val updatesDir = File(cacheDir, "updates").apply { mkdirs() }
+                val apkFile = File(updatesDir, "MELOX.apk")
+
+                conn.inputStream.use { input ->
+                    FileOutputStream(apkFile).use { output ->
+                        val buffer = ByteArray(8192)
+                        var downloaded = 0L
+                        var read: Int
+                        while (input.read(buffer).also { read = it } != -1) {
+                            output.write(buffer, 0, read)
+                            downloaded += read
+                            if (totalBytes > 0) {
+                                val pct = ((downloaded * 100) / totalBytes).toInt()
+                                runOnUiThread {
+                                    if (progressDialog.isShowing) {
+                                        progressDialog.setMessage("Downloading... $pct%")
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                runOnUiThread {
+                    if (progressDialog.isShowing) progressDialog.dismiss()
+                    val contentUri = FileProvider.getUriForFile(
+                        this,
+                        "${packageName}.fileprovider",
+                        apkFile
+                    )
+                    val installIntent = Intent(Intent.ACTION_VIEW).apply {
+                        setDataAndType(contentUri, "application/vnd.android.package-archive")
+                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+                    }
+                    startActivity(installIntent)
+                }
+            } catch (e: Exception) {
+                runOnUiThread {
+                    if (progressDialog.isShowing) progressDialog.dismiss()
+                    Toast.makeText(
+                        this,
+                        "Update download failed: ${e.message ?: "Unknown error"}",
+                        Toast.LENGTH_LONG
+                    ).show()
+                }
             }
         }
     }
