@@ -106,6 +106,7 @@ class BrowserActivity : AppCompatActivity() {
             mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
             useWideViewPort = true
             loadWithOverviewMode = true
+            userAgentString = userAgentString.replace("; wv", "")
         }
         webView.addJavascriptInterface(MediaBridge(), "MeloxMedia")
 
@@ -307,7 +308,7 @@ class BrowserActivity : AppCompatActivity() {
                 val apkUrl = json.optString("apkUrl", "").trim()
                 val localVersion = packageManager.getPackageInfo(packageName, 0).versionName ?: "0.3.0"
 
-                if (remoteVersion.isNotEmpty() && remoteVersion != localVersion && apkUrl.isNotEmpty()) {
+                if (remoteVersion.isNotEmpty() && isNewerVersion(remoteVersion, localVersion) && apkUrl.isNotEmpty()) {
                     runOnUiThread {
                         if (!isFinishing && !isDestroyed) {
                             AlertDialog.Builder(this)
@@ -325,6 +326,19 @@ class BrowserActivity : AppCompatActivity() {
                 // Ignore offline/update check failures
             }
         }
+    }
+
+    private fun isNewerVersion(remote: String, local: String): Boolean {
+        val rParts = remote.removePrefix("v").split(".").map { it.toIntOrNull() ?: 0 }
+        val lParts = local.removePrefix("v").split(".").map { it.toIntOrNull() ?: 0 }
+        val maxLen = maxOf(rParts.size, lParts.size)
+        for (i in 0 until maxLen) {
+            val r = rParts.getOrElse(i) { 0 }
+            val l = lParts.getOrElse(i) { 0 }
+            if (r > l) return true
+            if (r < l) return false
+        }
+        return false
     }
 
     private fun downloadAndInstallUpdate(apkUrl: String) {

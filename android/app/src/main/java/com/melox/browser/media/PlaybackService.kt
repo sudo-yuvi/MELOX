@@ -3,11 +3,7 @@ package com.melox.browser.media
 import android.app.Service
 import android.content.Context
 import android.content.Intent
-import android.media.AudioAttributes
-import android.media.AudioFocusRequest
-import android.media.AudioManager
 import android.net.wifi.WifiManager
-import android.os.Build
 import android.os.IBinder
 import android.os.PowerManager
 import android.support.v4.media.MediaMetadataCompat
@@ -31,32 +27,15 @@ class PlaybackService : Service() {
     }
 
     private lateinit var mediaSession: MediaSessionCompat
-    private lateinit var audioManager: AudioManager
     private var wakeLock: PowerManager.WakeLock? = null
     private var wifiLock: WifiManager.WifiLock? = null
-    private var focusRequest: AudioFocusRequest? = null
 
     private var currentTitle = "MELOX Browser"
     private var currentSubtitle = "Playing media"
     private var isPlaying = false
 
-    private val audioFocusListener = AudioManager.OnAudioFocusChangeListener { change ->
-        when (change) {
-            AudioManager.AUDIOFOCUS_LOSS,
-            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> {
-                onCommandFromNotification?.invoke("pause")
-            }
-            AudioManager.AUDIOFOCUS_GAIN -> {
-                if (isPlaying) {
-                    onCommandFromNotification?.invoke("play")
-                }
-            }
-        }
-    }
-
     override fun onCreate() {
         super.onCreate()
-        audioManager = getSystemService(Context.AUDIO_SERVICE) as AudioManager
 
         mediaSession = MediaSessionCompat(this, "MeloxBrowserMedia").apply {
             setCallback(object : MediaSessionCompat.Callback() {
@@ -93,7 +72,7 @@ class PlaybackService : Service() {
 
     private fun updateSessionAndNotification() {
         if (isPlaying) {
-            acquireLocksAndFocus()
+            acquireLocks()
         } else {
             releaseLocks()
         }
@@ -128,7 +107,7 @@ class PlaybackService : Service() {
         startForeground(MediaNotification.NOTIFICATION_ID, notification)
     }
 
-    private fun acquireLocksAndFocus() {
+    private fun acquireLocks() {
         if (wakeLock == null) {
             val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
             wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "MELOX:PlaybackWakeLock").apply {
@@ -148,21 +127,6 @@ class PlaybackService : Service() {
         if (wifiLock?.isHeld == false) {
             wifiLock?.acquire()
         }
-
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            if (focusRequest == null) {
-                focusRequest = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
-                    .setAudioAttributes(
-                        AudioAttributes.Builder()
-                            .setUsage(AudioAttributes.USAGE_MEDIA)
-                            .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
-                            .build()
-                    )
-                    .setOnAudioFocusChangeListener(audioFocusListener)
-                    .build()
-            }
-            focusRequest?.let { audioManager.requestAudioFocus(it) }
-        }
     }
 
     private fun releaseLocks() {
@@ -173,9 +137,6 @@ class PlaybackService : Service() {
     private fun stopPlaybackService() {
         onCommandFromNotification?.invoke("pause")
         releaseLocks()
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            focusRequest?.let { audioManager.abandonAudioFocusRequest(it) }
-        }
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf()
     }
