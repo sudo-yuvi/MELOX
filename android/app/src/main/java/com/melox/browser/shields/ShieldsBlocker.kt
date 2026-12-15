@@ -46,6 +46,18 @@ object ShieldsBlocker {
         "ads.tiktok.com"
     )
 
+    private val blockedPathKeywords = listOf(
+        "/pagead/",
+        "/api/stats/ads",
+        "/api/stats/atr",
+        "/ptracking",
+        "/pcs/activeview",
+        "/youtubei/v1/player/ad_break",
+        "/get_midroll_info",
+        "/ad_data_204",
+        "/generate_204?ad"
+    )
+
     private val trackingParams = setOf(
         "utm_source",
         "utm_medium",
@@ -72,6 +84,20 @@ object ShieldsBlocker {
             blockedCount.incrementAndGet()
             return true
         }
+
+        val full = uri.toString().lowercase()
+        if (blockedPathKeywords.any { full.contains(it) }) {
+            blockedCount.incrementAndGet()
+            return true
+        }
+
+        if (host.endsWith("googlevideo.com") &&
+            (full.contains("&oad=") || full.contains("?oad=") || full.contains("adformat="))
+        ) {
+            blockedCount.incrementAndGet()
+            return true
+        }
+
         return false
     }
 

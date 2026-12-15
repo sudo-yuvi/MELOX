@@ -3,12 +3,19 @@ package com.melox.browser.media
 import android.app.Service
 import android.content.Context
 import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.net.wifi.WifiManager
+import android.os.Handler
 import android.os.IBinder
+import android.os.Looper
 import android.os.PowerManager
 import android.support.v4.media.MediaMetadataCompat
 import android.support.v4.media.session.MediaSessionCompat
 import android.support.v4.media.session.PlaybackStateCompat
+import java.net.HttpURLConnection
+import java.net.URL
+import kotlin.concurrent.thread
 
 class PlaybackService : Service() {
 
@@ -16,11 +23,16 @@ class PlaybackService : Service() {
         const val ACTION_UPDATE = "com.melox.browser.action.UPDATE"
         const val ACTION_PLAY = "com.melox.browser.action.PLAY"
         const val ACTION_PAUSE = "com.melox.browser.action.PAUSE"
+        const val ACTION_NEXT = "com.melox.browser.action.NEXT"
+        const val ACTION_PREVIOUS = "com.melox.browser.action.PREVIOUS"
         const val ACTION_STOP = "com.melox.browser.action.STOP"
 
         const val EXTRA_TITLE = "extra_title"
         const val EXTRA_SUBTITLE = "extra_subtitle"
         const val EXTRA_IS_PLAYING = "extra_is_playing"
+        const val EXTRA_ARTWORK_URL = "extra_artwork_url"
+        const val EXTRA_DURATION_MS = "extra_duration_ms"
+        const val EXTRA_POSITION_MS = "extra_position_ms"
 
         @Volatile
         var onCommandFromNotification: ((String) -> Unit)? = null
@@ -29,15 +41,20 @@ class PlaybackService : Service() {
     private lateinit var mediaSession: MediaSessionCompat
     private var wakeLock: PowerManager.WakeLock? = null
     private var wifiLock: WifiManager.WifiLock? = null
+    private val mainHandler = Handler(Looper.getMainLooper())
 
-    private var currentTitle = "MELOX Browser"
+    private var currentTitle = "Melox Player"
     private var currentSubtitle = "Playing media"
     private var isPlaying = false
+    private var currentArtworkUrl = ""
+    private var currentArtwork: Bitmap? = null
+    private var currentDurationMs = -1L
+    private var currentPositionMs = PlaybackStateCompat.PLAYBACK_POSITION_UNKNOWN
 
     override fun onCreate() {
         super.onCreate()
 
-        mediaSession = MediaSessionCompat(this, "MeloxBrowserMedia").apply {
+        mediaSession = MediaSessionCompat(this, "MeloxPlayerMedia").apply {
             setCallback(object : MediaSessionCompat.Callback() {
                 override fun onPlay() {
                     onCommandFromNotification?.invoke("play")
@@ -45,6 +62,14 @@ class PlaybackService : Service() {
 
                 override fun onPause() {
                     onCommandFromNotification?.invoke("pause")
+                }
+
+                override fun onSkipToNext() {
+                    onCommandFromNotification?.invoke("next")
+                }
+
+                override fun onSkipToPrevious() {
+                    onCommandFromNotification?.invoke("previous")
                 }
 
                 override fun onStop() {
@@ -58,16 +83,52 @@ class PlaybackService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_UPDATE -> {
-                currentTitle = intent.getStringExtra(EXTRA_TITLE) ?: currentTitle
-                currentSubtitle = intent.getStringExtra(EXTRA_SUBTITLE) ?: currentSubtitle
+                currentTitle = intent.getStringExtra(EXTRA_TITLE)?.takeIf { it.isNotBlank() } ?: currentTitle
+                currentSubtitle = intent.getStringExtra(EXTRA_SUBTITLE)?.takeIf { it.isNotBlank() } ?: currentSubtitle
                 isPlaying = intent.getBooleanExtra(EXTRA_IS_PLAYING, false)
+                val dur = intent.getLongExtra(EXTRA_DURATION_MS, -1L)
+                if (dur > 0L) currentDurationMs = dur
+                val pos = intent.getLongExtra(EXTRA_POSITION_MS, -1L)
+                currentPositionMs = if (pos >= 0L) pos else PlaybackStateCompat.PLAYBACK_POSITION_UNKNOWN
+
+                val newArtUrl = intent.getStringExtra(EXTRA_ARTWORK_URL)?.trim() ?: ""
+                if (newArtUrl.isNotEmpty() && newArtUrl != currentArtworkUrl) {
+                    currentArtworkUrl = newArtUrl
+                    fetchArtworkAsync(newArtUrl)
+                }
                 updateSessionAndNotification()
             }
             ACTION_PLAY -> onCommandFromNotification?.invoke("play")
             ACTION_PAUSE -> onCommandFromNotification?.invoke("pause")
+            ACTION_NEXT -> onCommandFromNotification?.invoke("next")
+            ACTION_PREVIOUS -> onCommandFromNotification?.invoke("previous")
             ACTION_STOP -> stopPlaybackService()
         }
         return START_STICKY
+    }
+
+    private fun fetchArtworkAsync(urlStr: String) {
+        thread {
+            try {
+                val conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
+                    connectTimeout = 5000
+                    readTimeout = 5000
+                    instanceFollowRedirects = true
+                }
+                if (conn.responseCode in 200..299) {
+                    val bmp = conn.inputStream.use { BitmapFactory.decodeStream(it) }
+                    if (bmp != null && urlStr == currentArtworkUrl) {
+                        mainHandler.post {
+                            currentArtwork = bmp
+                            updateSessionAndNotification()
+                        }
+                    }
+                }
+                conn.disconnect()
+            } catch (_: Exception) {
+                // Keep previous or default icon if artwork fetch fails
+            }
+        }
     }
 
     private fun updateSessionAndNotification() {
@@ -84,25 +145,33 @@ class PlaybackService : Service() {
                     PlaybackStateCompat.ACTION_PLAY or
                         PlaybackStateCompat.ACTION_PAUSE or
                         PlaybackStateCompat.ACTION_PLAY_PAUSE or
+                        PlaybackStateCompat.ACTION_SKIP_TO_NEXT or
+                        PlaybackStateCompat.ACTION_SKIP_TO_PREVIOUS or
                         PlaybackStateCompat.ACTION_STOP
                 )
-                .setState(state, PlaybackStateCompat.PLAYBACK_POSITION_UNKNOWN, 1f)
+                .setState(state, currentPositionMs, if (isPlaying) 1f else 0f)
                 .build()
         )
 
-        mediaSession.setMetadata(
-            MediaMetadataCompat.Builder()
-                .putString(MediaMetadataCompat.METADATA_KEY_TITLE, currentTitle)
-                .putString(MediaMetadataCompat.METADATA_KEY_ARTIST, currentSubtitle)
-                .build()
-        )
+        val metaBuilder = MediaMetadataCompat.Builder()
+            .putString(MediaMetadataCompat.METADATA_KEY_TITLE, currentTitle)
+            .putString(MediaMetadataCompat.METADATA_KEY_ARTIST, currentSubtitle)
+        if (currentDurationMs > 0L) {
+            metaBuilder.putLong(MediaMetadataCompat.METADATA_KEY_DURATION, currentDurationMs)
+        }
+        currentArtwork?.let { bmp ->
+            metaBuilder.putBitmap(MediaMetadataCompat.METADATA_KEY_ALBUM_ART, bmp)
+            metaBuilder.putBitmap(MediaMetadataCompat.METADATA_KEY_DISPLAY_ICON, bmp)
+        }
+        mediaSession.setMetadata(metaBuilder.build())
 
         val notification = MediaNotification.build(
             this,
             mediaSession,
             currentTitle,
             currentSubtitle,
-            isPlaying
+            isPlaying,
+            currentArtwork
         )
         startForeground(MediaNotification.NOTIFICATION_ID, notification)
     }

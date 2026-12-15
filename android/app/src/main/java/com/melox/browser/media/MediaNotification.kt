@@ -6,6 +6,7 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.graphics.Bitmap
 import android.os.Build
 import android.support.v4.media.session.MediaSessionCompat
 import androidx.core.app.NotificationCompat
@@ -20,10 +21,10 @@ object MediaNotification {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val channel = NotificationChannel(
                 CHANNEL_ID,
-                "MELOX Playback",
+                "Melox Player Playback",
                 NotificationManager.IMPORTANCE_LOW
             ).apply {
-                description = "Media playback controls for MELOX Browser"
+                description = "Media playback controls for Melox Player"
                 setShowBadge(false)
             }
             val manager = context.getSystemService(NotificationManager::class.java)
@@ -36,7 +37,8 @@ object MediaNotification {
         session: MediaSessionCompat,
         title: String,
         subtitle: String,
-        isPlaying: Boolean
+        isPlaying: Boolean,
+        artwork: Bitmap? = null
     ): Notification {
         ensureChannel(context)
 
@@ -50,6 +52,16 @@ object MediaNotification {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
+        val prevIntent = Intent(context, PlaybackService::class.java).apply {
+            action = PlaybackService.ACTION_PREVIOUS
+        }
+        val prevPending = PendingIntent.getService(
+            context,
+            3,
+            prevIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
         val toggleIntent = Intent(context, PlaybackService::class.java).apply {
             action = if (isPlaying) PlaybackService.ACTION_PAUSE else PlaybackService.ACTION_PLAY
         }
@@ -57,6 +69,16 @@ object MediaNotification {
             context,
             1,
             toggleIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        val nextIntent = Intent(context, PlaybackService::class.java).apply {
+            action = PlaybackService.ACTION_NEXT
+        }
+        val nextPending = PendingIntent.getService(
+            context,
+            4,
+            nextIntent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
@@ -77,20 +99,27 @@ object MediaNotification {
         }
         val toggleLabel = if (isPlaying) "Pause" else "Play"
 
-        return NotificationCompat.Builder(context, CHANNEL_ID)
+        val builder = NotificationCompat.Builder(context, CHANNEL_ID)
             .setSmallIcon(android.R.drawable.ic_media_play)
-            .setContentTitle(title.ifBlank { "MELOX Browser" })
+            .setContentTitle(title.ifBlank { "Melox Player" })
             .setContentText(subtitle.ifBlank { "Playing media" })
             .setContentIntent(contentPending)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setOngoing(isPlaying)
+            .addAction(android.R.drawable.ic_media_previous, "Previous", prevPending)
             .addAction(toggleIcon, toggleLabel, togglePending)
+            .addAction(android.R.drawable.ic_media_next, "Next", nextPending)
             .addAction(android.R.drawable.ic_menu_close_clear_cancel, "Stop", stopPending)
             .setStyle(
                 MediaStyle()
                     .setMediaSession(session.sessionToken)
-                    .setShowActionsInCompactView(0, 1)
+                    .setShowActionsInCompactView(0, 1, 2)
             )
-            .build()
+
+        if (artwork != null) {
+            builder.setLargeIcon(artwork)
+        }
+
+        return builder.build()
     }
 }

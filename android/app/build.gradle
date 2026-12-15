@@ -12,14 +12,30 @@ android {
         applicationId "com.melox.browser"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 4
-        versionName "0.3.3"
+        versionCode 5
+        versionName "0.3.4"
+    }
+
+    signingConfigs {
+        release {
+            def ksFile = file("../melox-release.keystore")
+            if (ksFile.exists()) {
+                storeFile ksFile
+                storePassword "meloxrelease"
+                keyAlias "melox"
+                keyPassword "meloxrelease"
+            }
+        }
     }
 
     buildTypes {
         release {
             minifyEnabled true
+            shrinkResources true
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+            if (file("../melox-release.keystore").exists()) {
+                signingConfig signingConfigs.release
+            }
         }
     }
 

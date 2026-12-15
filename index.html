@@ -3,10 +3,10 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>MELOX — Minimal Android Browser</title>
+    <title>Melox Player — Ad-Free Background Music Player</title>
     <meta
       name="description"
-      content="MELOX is a minimal, single-tab Android browser with built-in Shields and foreground media playback in a 4.11 MB APK."
+      content="Melox Player is a lightweight 0.75 MB Android music player for ad-free YouTube Music with background playback, lock-screen controls, and built-in Shields."
     />
     <link rel="icon" type="image/svg+xml" href="./logo.svg" />
     <style>
@@ -515,12 +515,12 @@
             <rect x="76" y="28" width="9" height="72" rx="4.5" fill="url(#g)" />
             <rect x="92" y="48" width="9" height="32" rx="4.5" fill="url(#g)" opacity="0.8" />
           </svg>
-          <span>MELOX</span>
+          <span>Melox Player</span>
         </a>
 
         <nav class="nav-links">
           <a href="#features" class="nav-link">Features</a>
-          <a href="#install" class="nav-link">Install</a>
+          <a href="#install" class="nav-link">How to Install</a>
           <a href="#faq" class="nav-link">FAQ</a>
         </nav>
 
@@ -541,13 +541,14 @@
         <div>
           <div class="version-tag">
             <span class="dot"></span>
-            <span>v0.3.0 &middot; Native Android APK &middot; 4.11 MB</span>
+            <span>v0.3.4 &middot; Native Android APK &middot; 0.75 MB</span>
           </div>
 
-          <h1>Fast, quiet, built for media.</h1>
+          <h1>Ad-free music. Plays in the background.</h1>
           <p class="subtitle">
-            MELOX is a minimal, single-tab Android browser built natively in Kotlin with built-in
-            Shields tracker blocking, URL cleaning, and foreground media playback controls.
+            Melox Player is a lightweight Android music player built for YouTube Music—featuring
+            built-in ad &amp; tracker blocking, uninterrupted playback when minimized or screen-locked,
+            and full lock-screen controls with song artwork.
           </p>
 
           <div class="cta-group">
@@ -560,7 +561,7 @@
                 <polyline points="7 10 12 15 17 10" />
                 <line x1="12" y1="15" x2="12" y2="3" />
               </svg>
-              <span>Download APK (4.11 MB)</span>
+              <span>Download Melox Player (0.75 MB)</span>
             </a>
             <a
               href="https://github.com/sudo-yuvi/MELOX/releases"
@@ -575,8 +576,8 @@
 
         <div class="preview">
           <div class="preview-bar">
-            <div class="preview-url">melox-gules.vercel.app</div>
-            <div class="preview-shield">Shields 14</div>
+            <div class="preview-url">music.youtube.com</div>
+            <div class="preview-shield">Shields On</div>
           </div>
           <div class="preview-canvas">
             <div class="wave" aria-hidden="true">
@@ -588,23 +589,23 @@
               <span style="height: 42px"></span>
               <span style="height: 22px"></span>
             </div>
-            <p class="preview-caption">Single tab &middot; Ad &amp; tracker blocking &middot; Lock-screen controls</p>
+            <p class="preview-caption">Ad-free playback &middot; Background mode &middot; Lock-screen artwork &amp; Next/Prev</p>
           </div>
         </div>
       </section>
 
       <div class="stats-strip">
         <div class="stat-item">
-          <div class="stat-num orange">4.11 MB</div>
+          <div class="stat-num orange">0.75 MB</div>
           <div class="stat-label">Ultra-light APK size</div>
         </div>
         <div class="stat-item">
-          <div class="stat-num green">Shields</div>
-          <div class="stat-label">Network &amp; tracker blocking</div>
+          <div class="stat-num green">Ad-Free</div>
+          <div class="stat-label">Built-in Shields blocker</div>
         </div>
         <div class="stat-item">
-          <div class="stat-num">1 Tab</div>
-          <div class="stat-label">Zero tab or feed clutter</div>
+          <div class="stat-num">Background</div>
+          <div class="stat-label">Plays minimized &amp; screen off</div>
         </div>
         <div class="stat-item">
           <div class="stat-num green">Android 8+</div>
@@ -614,33 +615,34 @@
 
       <section id="features" class="section">
         <div class="section-head">
-          <h2>Designed for distraction-free browsing</h2>
-          <p>Lightweight architecture with privacy and media controls built in.</p>
+          <h2>What Melox Player is built for</h2>
+          <p>Stream music without ads, interruptions, or heavy battery drain.</p>
         </div>
 
         <div class="features">
           <div class="f-card">
-            <div class="f-label">Privacy</div>
+            <div class="f-label">Ad Blocking</div>
             <h3>Built-in Shields</h3>
             <p>
-              Blocks ad &amp; analytics hosts at the network layer and strips tracking parameters
-              like <code>utm_*</code>, <code>fbclid</code>, and <code>gclid</code>.
+              Blocks YouTube Music ads, ad-break requests, and tracking hosts at both the network
+              and player level, while stripping <code>utm_*</code>, <code>fbclid</code>, and
+              <code>gclid</code> parameters.
             </p>
           </div>
           <div class="f-card">
-            <div class="f-label orange">Minimal</div>
-            <h3>Single-Tab Focus</h3>
+            <div class="f-label orange">Background</div>
+            <h3>Play Minimized &amp; Screen Off</h3>
             <p>
-              Clean address and search bar with Back, Forward, Reload, and a slim progress bar—no
-              cluttered tab switchers or bloated menus.
+              Keeps your music playing seamlessly when you switch apps, minimize Melox Player, or
+              lock your phone screen.
             </p>
           </div>
           <div class="f-card">
-            <div class="f-label">Playback</div>
-            <h3>Foreground Media Service</h3>
+            <div class="f-label">Controls</div>
+            <h3>Lock-Screen Artwork &amp; Skip</h3>
             <p>
-              Runs a dedicated <code>mediaPlayback</code> service with lock-screen &amp;
-              notification Play/Pause/Stop controls, wake lock, and audio focus.
+              Shows live song title, artist, and album thumbnail on your lock screen and
+              notification shade with Previous, Play/Pause, Next, and Stop controls.
             </p>
           </div>
           <div class="f-card">
@@ -648,7 +650,7 @@
             <h3>In-App Update Alerts</h3>
             <p>
               Checks for new releases automatically on launch and notifies you whenever a newer
-              <code>MELOX.apk</code> is ready.
+              <code>MELOX.apk</code> is ready to download.
             </p>
           </div>
         </div>
@@ -656,25 +658,28 @@
 
       <section id="install" class="section">
         <div class="section-head">
-          <h2>Install in 3 simple steps</h2>
-          <p>No Play Store account required—install directly on your Android phone.</p>
+          <h2>How to install Melox Player</h2>
+          <p>Install directly on any Android 8+ phone in 3 quick steps—no Play Store needed.</p>
         </div>
 
         <div class="steps">
           <div class="step-card">
             <span class="step-num">Step 01</span>
             <h3>Download MELOX.apk</h3>
-            <p>Tap the Download APK button to save the 4.11 MB installer from GitHub Releases.</p>
+            <p>Tap the Download Melox Player button above to save the 0.75 MB APK file from GitHub Releases.</p>
           </div>
           <div class="step-card">
             <span class="step-num">Step 02</span>
             <h3>Allow &amp; Install</h3>
-            <p>Open the downloaded file and allow installation from your browser if prompted.</p>
+            <p>
+              Open the downloaded APK, enable "Install unknown apps" for your browser if prompted,
+              and tap <strong>Install anyway</strong> if Google Play Protect shows a sideload notice.
+            </p>
           </div>
           <div class="step-card">
             <span class="step-num">Step 03</span>
-            <h3>Browse with Shields</h3>
-            <p>Launch MELOX—Shields are active automatically with live blocked-request counts.</p>
+            <h3>Open &amp; Listen</h3>
+            <p>Launch Melox Player, sign in or pick any track, and minimize or lock your screen anytime—music keeps playing.</p>
           </div>
         </div>
       </section>
@@ -682,29 +687,29 @@
       <section id="faq" class="section">
         <div class="section-head">
           <h2>Frequently Asked Questions</h2>
-          <p>Quick answers about MELOX Browser.</p>
+          <p>Quick answers about Melox Player.</p>
         </div>
 
         <div class="faq-grid">
           <div class="faq-card">
-            <h3>Why is MELOX only 4.11 MB?</h3>
+            <h3>Why is Melox Player only 0.75 MB?</h3>
             <p>
-              MELOX is written purely in native Kotlin using Android's built-in WebView without
-              heavy JavaScript frameworks or bundled browser engines.
+              Melox Player is written purely in native Kotlin using Android's built-in WebView with
+              R8 release optimization—no bloated frameworks or duplicate browser engines.
             </p>
           </div>
           <div class="faq-card">
-            <h3>How do I toggle Shields?</h3>
+            <h3>Why does Play Protect show a prompt?</h3>
             <p>
-              Tap the green <strong>Shield</strong> button in the top-right corner of the browser
-              toolbar at any time to turn blocking on or off for a page.
+              Because Melox Player is distributed directly outside the Google Play Store. Tap
+              <strong>Install anyway</strong> to complete installation safely.
             </p>
           </div>
           <div class="faq-card">
-            <h3>How do app updates work?</h3>
+            <h3>How do updates work?</h3>
             <p>
-              When you open MELOX, it checks the latest release version and displays an
-              <strong>Update Now</strong> prompt if a newer APK is published.
+              When you open Melox Player, it checks the latest release version and shows an
+              <strong>Update Now</strong> prompt whenever a newer APK is published.
             </p>
           </div>
         </div>
@@ -712,19 +717,19 @@
 
       <div class="bottom-cta">
         <div>
-          <h2>Ready to try MELOX Browser?</h2>
-          <p>Download the latest 4.11 MB Android APK directly from GitHub Releases.</p>
+          <h2>Ready to try Melox Player?</h2>
+          <p>Download the latest 0.75 MB Android APK directly from GitHub Releases.</p>
         </div>
         <a
           href="https://github.com/sudo-yuvi/MELOX/releases/latest/download/MELOX.apk"
           class="btn-download"
         >
-          <span>Download MELOX APK</span>
+          <span>Download Melox Player</span>
         </a>
       </div>
 
       <footer>
-        <span>MELOX Browser &middot; v0.3.0 &middot; com.melox.browser</span>
+        <span>Melox Player &middot; v0.3.4</span>
         <a href="https://github.com/sudo-yuvi/MELOX" target="_blank" rel="noreferrer">
           github.com/sudo-yuvi/MELOX
         </a>
