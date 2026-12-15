@@ -556,6 +556,176 @@
         -webkit-background-clip: text;
         -webkit-text-fill-color: transparent;
       }
+
+      /* Support / Donate Card */
+      .support-card {
+        display: grid;
+        grid-template-columns: 1fr;
+        gap: 28px;
+        align-items: center;
+        padding: 32px;
+        border-radius: 26px;
+        border: 1px solid rgba(255, 255, 255, 0.1);
+        background: linear-gradient(145deg, rgba(16, 185, 129, 0.07), rgba(17, 17, 22, 0.96) 50%, rgba(255, 107, 26, 0.07));
+      }
+
+      @media (min-width: 820px) {
+        .support-card {
+          grid-template-columns: 1.25fr 0.75fr;
+          padding: 40px;
+        }
+      }
+
+      .support-badge {
+        display: inline-block;
+        padding: 4px 12px;
+        border-radius: 999px;
+        background: rgba(16, 185, 129, 0.15);
+        color: #34d399;
+        font-size: 11px;
+        font-weight: 700;
+        letter-spacing: 0.08em;
+        margin-bottom: 12px;
+      }
+
+      .support-card h3 {
+        font-size: clamp(22px, 2.8vw, 28px);
+        font-weight: 800;
+        margin-bottom: 10px;
+      }
+
+      .support-desc {
+        font-size: 14.5px;
+        color: var(--muted);
+        margin-bottom: 20px;
+        max-width: 560px;
+      }
+
+      .amount-chips {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 10px;
+        margin-bottom: 14px;
+      }
+
+      .amt-chip {
+        padding: 9px 18px;
+        border-radius: 12px;
+        border: 1px solid var(--border);
+        background: rgba(255, 255, 255, 0.05);
+        color: var(--text);
+        font-size: 14px;
+        font-weight: 700;
+        cursor: pointer;
+        transition: 0.18s ease;
+      }
+
+      .amt-chip:hover {
+        border-color: rgba(16, 185, 129, 0.5);
+      }
+
+      .amt-chip.active {
+        background: #10b981;
+        color: #09090b;
+        border-color: #10b981;
+      }
+
+      .amount-input-row {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 12px;
+        align-items: center;
+      }
+
+      .amount-box {
+        display: inline-flex;
+        align-items: center;
+        gap: 8px;
+        padding: 0 14px;
+        height: 46px;
+        border-radius: 14px;
+        border: 1px solid var(--border);
+        background: rgba(255, 255, 255, 0.04);
+      }
+
+      .amount-box span {
+        color: #34d399;
+        font-weight: 800;
+        font-size: 16px;
+      }
+
+      .amount-box input {
+        width: 130px;
+        background: transparent;
+        border: none;
+        outline: none;
+        color: #ffffff;
+        font-size: 15px;
+        font-weight: 600;
+      }
+
+      .btn-upi {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        height: 46px;
+        padding: 0 22px;
+        border-radius: 14px;
+        border: none;
+        background: linear-gradient(90deg, #10b981, #ff6b1a);
+        color: #09090b;
+        font-size: 14.5px;
+        font-weight: 800;
+        cursor: pointer;
+        transition: transform 0.18s ease, opacity 0.18s ease;
+      }
+
+      .btn-upi:hover {
+        transform: translateY(-1px);
+        opacity: 0.95;
+      }
+
+      .btn-copy-upi {
+        height: 46px;
+        padding: 0 16px;
+        border-radius: 14px;
+        border: 1px solid var(--border);
+        background: rgba(255, 255, 255, 0.05);
+        color: var(--text);
+        font-size: 13px;
+        font-weight: 600;
+        cursor: pointer;
+      }
+
+      .btn-copy-upi:hover {
+        background: rgba(255, 255, 255, 0.1);
+      }
+
+      .qr-panel {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 10px;
+      }
+
+      .qr-frame {
+        padding: 12px;
+        border-radius: 18px;
+        background: #ffffff;
+        box-shadow: 0 16px 40px rgba(0, 0, 0, 0.45);
+      }
+
+      .qr-frame img {
+        display: block;
+        width: 168px;
+        height: 168px;
+        object-fit: contain;
+      }
+
+      .upi-caption {
+        font-size: 12.5px;
+        color: var(--muted);
+      }
     </style>
   </head>
   <body>
@@ -592,6 +762,7 @@
           <a href="#features" class="nav-link">Features</a>
           <a href="#install" class="nav-link">How to Install</a>
           <a href="#faq" class="nav-link">FAQ</a>
+          <a href="#support" class="nav-link">Support ❤️</a>
         </nav>
 
         <div class="nav-right">
@@ -614,7 +785,7 @@
         <div>
           <div class="version-tag">
             <span class="dot"></span>
-            <span>v0.3.4 &middot; Native Android APK &middot; 0.75 MB</span>
+            <span>v0.3.5 &middot; Native Android APK &middot; 0.82 MB</span>
           </div>
 
           <h1>Ad-free music. Plays in the background.</h1>
@@ -634,7 +805,7 @@
                 <polyline points="7 10 12 15 17 10" />
                 <line x1="12" y1="15" x2="12" y2="3" />
               </svg>
-              <span>Download Melox Player (0.75 MB)</span>
+              <span>Download Melox Player (0.82 MB)</span>
             </a>
             <a
               href="https://github.com/sudo-yuvi/MELOX/releases"
@@ -670,7 +841,7 @@
 
       <div class="stats-strip">
         <div class="stat-item">
-          <div class="stat-num orange">0.75 MB</div>
+          <div class="stat-num orange">0.82 MB</div>
           <div class="stat-label">Ultra-light APK size</div>
         </div>
         <div class="stat-item">
@@ -740,7 +911,7 @@
           <div class="step-card">
             <span class="step-num">Step 01</span>
             <h3>Download MELOX.apk</h3>
-            <p>Tap the Download Melox Player button above to save the 0.75 MB APK file from GitHub Releases.</p>
+            <p>Tap the Download Melox Player button above to save the 0.82 MB APK file from GitHub Releases.</p>
           </div>
           <div class="step-card">
             <span class="step-num">Step 02</span>
@@ -766,7 +937,7 @@
 
         <div class="faq-grid">
           <div class="faq-card">
-            <h3>Why is Melox Player only 0.75 MB?</h3>
+            <h3>Why is Melox Player only 0.82 MB?</h3>
             <p>
               Melox Player is written purely in native Kotlin using Android's built-in WebView with
               R8 release optimization—no bloated frameworks or duplicate browser engines.
@@ -789,10 +960,55 @@
         </div>
       </section>
 
+      <section id="support" class="section">
+        <div class="support-card">
+          <div>
+            <span class="support-badge">SUPPORT MELOX PLAYER</span>
+            <h3>Melox Player pasand aa raha hai? 🎧</h3>
+            <p class="support-desc">
+              No Ads, Full Background Music — sirf aapke liye dil se banaya hai! Agar Melox aapke
+              kaam aa raha hai, toh ek chhoti si chai-coffee treat se isko hamesha free rakhne me
+              help karein ❤️
+            </p>
+
+            <div class="amount-chips">
+              <button type="button" class="amt-chip" data-amt="29">&#8377;29</button>
+              <button type="button" class="amt-chip active" data-amt="49">&#8377;49</button>
+              <button type="button" class="amt-chip" data-amt="99">&#8377;99</button>
+              <button type="button" class="amt-chip" data-amt="199">&#8377;199</button>
+            </div>
+
+            <div class="amount-input-row">
+              <label class="amount-box">
+                <span>&#8377;</span>
+                <input id="donateAmount" type="number" min="1" value="49" placeholder="Amount" />
+              </label>
+              <a
+                id="btnPayUpi"
+                href="upi://pay?pa=mryuvi83@nyes&pn=Yuvraj%20Singh&am=49&cu=INR&tn=Support%20Melox%20Player"
+                class="btn-upi"
+              >
+                Pay &#8377;49 via UPI App
+              </a>
+              <button type="button" id="btnCopyUpi" class="btn-copy-upi">
+                Copy UPI ID
+              </button>
+            </div>
+          </div>
+
+          <div class="qr-panel">
+            <div class="qr-frame">
+              <img src="./upi-qr.png" alt="UPI QR Code for mryuvi83@nyes" />
+            </div>
+            <span class="upi-caption">Scan &amp; Pay &middot; <strong>mryuvi83@nyes</strong></span>
+          </div>
+        </div>
+      </section>
+
       <div class="bottom-cta">
         <div>
           <h2>Ready to try Melox Player?</h2>
-          <p>Download the latest 0.75 MB Android APK directly from GitHub Releases.</p>
+          <p>Download the latest 0.82 MB Android APK directly from GitHub Releases.</p>
         </div>
         <a
           href="https://github.com/sudo-yuvi/MELOX/releases/latest/download/MELOX.apk"
@@ -803,11 +1019,59 @@
       </div>
 
       <footer>
-        <span>Melox Player &middot; v0.3.4 &middot; Built with &hearts; by Yuvraj Singh</span>
+        <span>Melox Player &middot; v0.3.5 &middot; Built with &hearts; by Yuvraj Singh</span>
         <a href="https://github.com/sudo-yuvi/MELOX" target="_blank" rel="noreferrer">
           github.com/sudo-yuvi/MELOX
         </a>
       </footer>
     </div>
+
+    <script>
+      (function () {
+        var input = document.getElementById('donateAmount');
+        var payBtn = document.getElementById('btnPayUpi');
+        var copyBtn = document.getElementById('btnCopyUpi');
+        var chips = document.querySelectorAll('.amt-chip');
+
+        function syncAmount(val) {
+          var amt = parseInt(val, 10);
+          chips.forEach(function (c) {
+            c.classList.toggle('active', parseInt(c.dataset.amt, 10) === amt);
+          });
+          if (!isNaN(amt) && amt > 0) {
+            payBtn.textContent = 'Pay \u20B9' + amt + ' via UPI App';
+            payBtn.href =
+              'upi://pay?pa=mryuvi83@nyes&pn=Yuvraj%20Singh&am=' +
+              amt +
+              '&cu=INR&tn=Support%20Melox%20Player';
+          } else {
+            payBtn.textContent = 'Enter amount to Donate';
+            payBtn.href = '#support';
+          }
+        }
+
+        chips.forEach(function (chip) {
+          chip.addEventListener('click', function () {
+            input.value = chip.dataset.amt;
+            syncAmount(chip.dataset.amt);
+          });
+        });
+
+        input.addEventListener('input', function () {
+          syncAmount(input.value);
+        });
+
+        copyBtn.addEventListener('click', function () {
+          if (navigator.clipboard) {
+            navigator.clipboard.writeText('mryuvi83@nyes').then(function () {
+              copyBtn.textContent = 'Copied: mryuvi83@nyes';
+              setTimeout(function () {
+                copyBtn.textContent = 'Copy UPI ID';
+              }, 2000);
+            });
+          }
+        });
+      })();
+    </script>
   </body>
 </html>

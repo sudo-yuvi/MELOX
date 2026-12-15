@@ -5,12 +5,12 @@
 <h1 align="center">Melox Player</h1>
 
 <p align="center">
-  Ad-free YouTube Music &amp; background playback for Android in a lightweight <strong>0.75 MB</strong> native Kotlin APK.
+  Ad-free YouTube Music &amp; background playback for Android in a lightweight <strong>0.82 MB</strong> native Kotlin APK.
 </p>
 
 <p align="center">
   <a href="https://melox-gules.vercel.app/">Website</a> &bull;
-  <a href="https://github.com/sudo-yuvi/MELOX/releases/latest/download/MELOX.apk">Download APK (v0.3.4)</a> &bull;
+  <a href="https://github.com/sudo-yuvi/MELOX/releases/latest/download/MELOX.apk">Download APK (v0.3.5)</a> &bull;
   <a href="https://github.com/sudo-yuvi/MELOX/releases">Releases</a>
 </p>
 
@@ -21,7 +21,7 @@
 - **Ad-Free Music Streaming:** Built-in **Shields** block YouTube ad endpoints, ad-break requests, and tracking domains, while stripping `utm_*`, `fbclid`, and `gclid` parameters.
 - **Background & Screen-Off Playback:** Keeps music playing uninterrupted when you minimize the app, switch apps, or lock your phone screen.
 - **Lock-Screen & Notification Controls:** Dedicated `mediaPlayback` foreground service with **Previous**, **Play/Pause**, **Next**, and **Stop** controls plus live song title, artist, and album artwork.
-- **Ultra-Light Native APK (0.75 MB):** Built in native Kotlin using Android's system `WebView` with R8 release minification and resource shrinking.
+- **Ultra-Light Native APK (0.82 MB):** Built in native Kotlin using Android's system `WebView` with R8 release minification and resource shrinking.
 - **In-App Update Alerts:** Checks [`version.json`](./version.json) on launch and prompts when a newer release is available.
 
 ---

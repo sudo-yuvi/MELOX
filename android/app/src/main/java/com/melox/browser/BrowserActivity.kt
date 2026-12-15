@@ -176,11 +176,16 @@ class BrowserActivity : AppCompatActivity() {
 
         PlaybackService.onCommandFromNotification = { cmd ->
             runOnUiThread {
-                val js = when (cmd) {
-                    "play" -> "document.querySelectorAll('audio,video').forEach(m => m.play().catch(()=>{}));"
-                    "pause" -> "document.querySelectorAll('audio,video').forEach(m => m.pause());"
-                    "next" -> "(function(){ var b = document.querySelector('ytmusic-player-bar .next-button, .next-button button, [aria-label=\"Next\"], [aria-label=\"Next song\"]'); if (b) b.click(); })();"
-                    "previous" -> "(function(){ var b = document.querySelector('ytmusic-player-bar .previous-button, .previous-button button, [aria-label=\"Previous\"], [aria-label=\"Previous song\"]'); if (b) b.click(); })();"
+                val js = when {
+                    cmd == "play" -> "(function(){ if (window.__meloxActionHandlers && window.__meloxActionHandlers.play) { window.__meloxActionHandlers.play(); } else { document.querySelectorAll('audio,video').forEach(function(m){ m.play().catch(function(){}); }); } })();"
+                    cmd == "pause" -> "(function(){ if (window.__meloxActionHandlers && window.__meloxActionHandlers.pause) { window.__meloxActionHandlers.pause(); } else { document.querySelectorAll('audio,video').forEach(function(m){ m.pause(); }); } })();"
+                    cmd == "next" -> "(function(){ if (window.__meloxActionHandlers && window.__meloxActionHandlers.nexttrack) { window.__meloxActionHandlers.nexttrack(); return; } var mp = document.getElementById('movie_player'); if (mp && typeof mp.nextVideo === 'function') { mp.nextVideo(); return; } var b = document.querySelector('ytmusic-player-bar .next-button button, ytmusic-player-bar .next-button, .next-button button, .next-button, [aria-label*=\"Next\" i]'); if (b) b.click(); })();"
+                    cmd == "previous" -> "(function(){ if (window.__meloxActionHandlers && window.__meloxActionHandlers.previoustrack) { window.__meloxActionHandlers.previoustrack(); return; } var mp = document.getElementById('movie_player'); if (mp && typeof mp.previousVideo === 'function') { mp.previousVideo(); return; } var b = document.querySelector('ytmusic-player-bar .previous-button button, ytmusic-player-bar .previous-button, .previous-button button, .previous-button, [aria-label*=\"Previous\" i]'); if (b) b.click(); })();"
+                    cmd.startsWith("seek:") -> {
+                        val ms = cmd.removePrefix("seek:").toLongOrNull() ?: 0L
+                        val sec = ms / 1000.0
+                        "(function(){ var t = $sec; if (window.__meloxActionHandlers && window.__meloxActionHandlers.seekto) { window.__meloxActionHandlers.seekto({ seekTime: t }); } document.querySelectorAll('video,audio').forEach(function(m){ if (isFinite(m.duration)) m.currentTime = t; }); })();"
+                    }
                     else -> ""
                 }
                 if (js.isNotEmpty()) {
@@ -223,6 +228,7 @@ class BrowserActivity : AppCompatActivity() {
 
         updateShieldButton()
         checkForAppUpdate()
+        webView.postDelayed({ DonationDialogHelper.maybeShow(this) }, 2500L)
 
         val initialUrl = intent?.dataString ?: HOME_URL
         webView.loadUrl(initialUrl)
@@ -279,6 +285,19 @@ class BrowserActivity : AppCompatActivity() {
             (function() {
               if (!window.__meloxVisibilitySpoofed) {
                 window.__meloxVisibilitySpoofed = true;
+                window.__meloxActionHandlers = window.__meloxActionHandlers || {};
+                if (navigator.mediaSession && navigator.mediaSession.setActionHandler && !navigator.mediaSession.__meloxWrapped) {
+                  navigator.mediaSession.__meloxWrapped = true;
+                  var origSetAction = navigator.mediaSession.setActionHandler.bind(navigator.mediaSession);
+                  navigator.mediaSession.setActionHandler = function(action, handler) {
+                    if (handler) {
+                      window.__meloxActionHandlers[action] = handler;
+                    } else {
+                      delete window.__meloxActionHandlers[action];
+                    }
+                    try { return origSetAction(action, handler); } catch (_) {}
+                  };
+                }
                 try {
                   Object.defineProperty(document, 'hidden', { get: function() { return false; }, configurable: true });
                   Object.defineProperty(document, 'visibilityState', { get: function() { return 'visible'; }, configurable: true });
@@ -393,9 +412,9 @@ class BrowserActivity : AppCompatActivity() {
                   window.MeloxMedia.onMediaStateChanged(Boolean(info.playing), String(info.title), String(info.artist), String(info.art), Number(info.durMs), Number(info.posMs));
                 }
               }
-              ['play', 'loadedmetadata', 'durationchange'].forEach(function(evt) {
+              ['play', 'loadedmetadata', 'durationchange', 'seeked'].forEach(function(evt) {
                 document.addEventListener(evt, function(e) {
-                  if (e.target && (e.target.tagName === 'AUDIO' || e.target.tagName === 'VIDEO')) notify(true, true);
+                  if (e.target && (e.target.tagName === 'AUDIO' || e.target.tagName === 'VIDEO')) notify(!e.target.paused, true);
                 }, true);
               });
               ['pause', 'ended'].forEach(function(evt) {

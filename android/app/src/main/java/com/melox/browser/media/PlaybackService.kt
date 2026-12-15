@@ -72,6 +72,12 @@ class PlaybackService : Service() {
                     onCommandFromNotification?.invoke("previous")
                 }
 
+                override fun onSeekTo(pos: Long) {
+                    currentPositionMs = pos.coerceAtLeast(0L)
+                    updateSessionAndNotification()
+                    onCommandFromNotification?.invoke("seek:$currentPositionMs")
+                }
+
                 override fun onStop() {
                     stopPlaybackService()
                 }
@@ -147,6 +153,7 @@ class PlaybackService : Service() {
                         PlaybackStateCompat.ACTION_PLAY_PAUSE or
                         PlaybackStateCompat.ACTION_SKIP_TO_NEXT or
                         PlaybackStateCompat.ACTION_SKIP_TO_PREVIOUS or
+                        PlaybackStateCompat.ACTION_SEEK_TO or
                         PlaybackStateCompat.ACTION_STOP
                 )
                 .setState(state, currentPositionMs, if (isPlaying) 1f else 0f)
