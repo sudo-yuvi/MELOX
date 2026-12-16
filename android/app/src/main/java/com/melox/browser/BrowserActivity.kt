@@ -4,6 +4,7 @@ import android.Manifest
 import android.annotation.SuppressLint
 import android.app.AlertDialog
 import android.content.Intent
+import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
 import android.graphics.Color
 import android.net.Uri
@@ -11,7 +12,11 @@ import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
 import android.view.KeyEvent
+import android.view.MotionEvent
+import android.view.ScaleGestureDetector
 import android.view.View
+import android.view.ViewGroup
+import android.view.WindowManager
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
 import android.webkit.JavascriptInterface
@@ -23,6 +28,7 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.Button
 import android.widget.EditText
+import android.widget.FrameLayout
 import android.widget.ImageButton
 import android.widget.ProgressBar
 import android.widget.Toast
@@ -33,6 +39,7 @@ import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import com.melox.browser.media.PlaybackService
 import com.melox.browser.shields.ShieldsBlocker
 import org.json.JSONObject
@@ -48,10 +55,17 @@ class BrowserActivity : AppCompatActivity() {
     private lateinit var webView: WebView
     private lateinit var urlBar: EditText
     private lateinit var progressBar: ProgressBar
-    private lateinit var btnShield: Button
+    private lateinit var toolbar: View
+    private lateinit var homeChooserContainer: View
+    private var customView: View? = null
+    private var customViewCallback: WebChromeClient.CustomViewCallback? = null
+    private var fullscreenContainer: FrameLayout? = null
+    private var currentModeHomeUrl: String? = null
 
     companion object {
         private const val HOME_URL = "https://music.youtube.com/"
+        private const val YOUTUBE_URL = "https://m.youtube.com/"
+        private const val NEW_TAB_URL = "https://www.google.com/"
         private const val UPDATE_JSON_URL =
             "https://raw.githubusercontent.com/sudo-yuvi/MELOX/main/version.json"
         private const val REQ_NOTIF = 101
@@ -94,18 +108,22 @@ class BrowserActivity : AppCompatActivity() {
         val rootLayout: View = findViewById(R.id.rootLayout)
         ViewCompat.setOnApplyWindowInsetsListener(rootLayout) { v, windowInsets ->
             val insets = windowInsets.getInsets(WindowInsetsCompat.Type.systemBars())
-            v.setPadding(insets.left, insets.top, insets.right, insets.bottom)
+            val trimPx = (6 * resources.displayMetrics.density).toInt()
+            val topPad = maxOf(0, insets.top - trimPx)
+            v.setPadding(insets.left, topPad, insets.right, insets.bottom)
             WindowInsetsCompat.CONSUMED
         }
 
         webView = findViewById(R.id.webView)
         urlBar = findViewById(R.id.urlBar)
         progressBar = findViewById(R.id.progressBar)
-        btnShield = findViewById(R.id.btnShield)
+        toolbar = findViewById(R.id.toolbar)
+        homeChooserContainer = findViewById(R.id.homeChooserContainer)
 
+        val btnHome: ImageButton = findViewById(R.id.btnHome)
         val btnBack: ImageButton = findViewById(R.id.btnBack)
-        val btnForward: ImageButton = findViewById(R.id.btnForward)
         val btnRefresh: ImageButton = findViewById(R.id.btnRefresh)
+        val btnNewTab: ImageButton = findViewById(R.id.btnNewTab)
 
         requestNotificationPermissionIfNeeded()
 
@@ -117,6 +135,9 @@ class BrowserActivity : AppCompatActivity() {
             useWideViewPort = true
             loadWithOverviewMode = true
             userAgentString = userAgentString.replace("; wv", "")
+            setSupportZoom(true)
+            builtInZoomControls = true
+            displayZoomControls = false
         }
         webView.addJavascriptInterface(MediaBridge(), "MeloxMedia")
 
@@ -126,7 +147,6 @@ class BrowserActivity : AppCompatActivity() {
                 request: WebResourceRequest?
             ): WebResourceResponse? {
                 if (ShieldsBlocker.shouldBlock(request?.url)) {
-                    runOnUiThread { updateShieldButton() }
                     return ShieldsBlocker.emptyResponse()
                 }
                 return super.shouldInterceptRequest(view, request)
@@ -147,15 +167,16 @@ class BrowserActivity : AppCompatActivity() {
 
             override fun onPageStarted(view: WebView?, url: String?, favicon: android.graphics.Bitmap?) {
                 ShieldsBlocker.resetCount()
-                updateShieldButton()
-                if (!url.isNullOrBlank()) {
+                if (!url.isNullOrBlank() && url != "https://melox.local/") {
                     urlBar.setText(url)
+                } else {
+                    urlBar.setText("")
                 }
                 injectBackgroundAndAdBlockScripts()
             }
 
             override fun onPageFinished(view: WebView?, url: String?) {
-                if (!url.isNullOrBlank()) {
+                if (!url.isNullOrBlank() && url != "https://melox.local/") {
                     urlBar.setText(url)
                 }
                 injectBackgroundAndAdBlockScripts()
@@ -171,6 +192,77 @@ class BrowserActivity : AppCompatActivity() {
                 } else {
                     progressBar.visibility = View.GONE
                 }
+            }
+
+            override fun onShowCustomView(view: View?, callback: CustomViewCallback?) {
+                if (view == null) {
+                    callback?.onCustomViewHidden()
+                    return
+                }
+                if (customView != null) {
+                    callback?.onCustomViewHidden()
+                    return
+                }
+                customView = view
+                customViewCallback = callback
+                var videoScale = 1.0f
+                val container = object : FrameLayout(this@BrowserActivity) {
+                    private val scaleDetector = ScaleGestureDetector(
+                        context,
+                        object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
+                            override fun onScale(detector: ScaleGestureDetector): Boolean {
+                                videoScale = (videoScale * detector.scaleFactor).coerceIn(1.0f, 1.8f)
+                                val fit = if (videoScale > 1.05f) "cover" else "contain"
+                                val tf = if (videoScale > 1.05f) "scale($videoScale)" else ""
+                                webView.evaluateJavascript(
+                                    "document.querySelectorAll('video').forEach(function(v){ v.style.objectFit='$fit'; v.style.transform='$tf'; v.style.transformOrigin='center center'; });",
+                                    null
+                                )
+                                return true
+                            }
+                        }
+                    )
+
+                    override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+                        scaleDetector.onTouchEvent(ev)
+                        if (ev.pointerCount >= 2 || scaleDetector.isInProgress) {
+                            return true
+                        }
+                        return super.dispatchTouchEvent(ev)
+                    }
+                }.apply {
+                    setBackgroundColor(Color.BLACK)
+                    addView(
+                        view,
+                        FrameLayout.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT,
+                            ViewGroup.LayoutParams.MATCH_PARENT
+                        )
+                    )
+                }
+                fullscreenContainer = container
+                (window.decorView as ViewGroup).addView(
+                    container,
+                    ViewGroup.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.MATCH_PARENT
+                    )
+                )
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                    window.attributes = window.attributes.apply {
+                        layoutInDisplayCutoutMode =
+                            WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+                    }
+                }
+                requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                WindowInsetsControllerCompat(window, window.decorView).apply {
+                    systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                    hide(WindowInsetsCompat.Type.systemBars())
+                }
+            }
+
+            override fun onHideCustomView() {
+                exitFullscreen()
             }
         }
 
@@ -195,14 +287,8 @@ class BrowserActivity : AppCompatActivity() {
         }
 
         btnBack.setOnClickListener { if (webView.canGoBack()) webView.goBack() }
-        btnForward.setOnClickListener { if (webView.canGoForward()) webView.goForward() }
         btnRefresh.setOnClickListener { webView.reload() }
-
-        btnShield.setOnClickListener {
-            ShieldsBlocker.enabled = !ShieldsBlocker.enabled
-            updateShieldButton()
-            webView.reload()
-        }
+        btnNewTab.setOnClickListener { openNewTabStartPage() }
 
         urlBar.setOnEditorActionListener { _, actionId, event ->
             val isEnter = actionId == EditorInfo.IME_ACTION_GO ||
@@ -218,20 +304,89 @@ class BrowserActivity : AppCompatActivity() {
 
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
-                if (webView.canGoBack()) {
-                    webView.goBack()
+                if (customView != null) {
+                    exitFullscreen()
+                } else if (homeChooserContainer.visibility != View.VISIBLE) {
+                    val modeHome = currentModeHomeUrl
+                    if (modeHome != null) {
+                        val cur = webView.url?.let { Uri.parse(it) }
+                        val isAtHome = cur != null &&
+                            (cur.path.isNullOrEmpty() || cur.path == "/") &&
+                            cur.query.isNullOrEmpty()
+                        if (isAtHome) {
+                            showHomeChooser()
+                        } else {
+                            webView.clearHistory()
+                            webView.loadUrl(modeHome)
+                        }
+                    } else if (webView.canGoBack()) {
+                        webView.goBack()
+                    } else {
+                        showHomeChooser()
+                    }
                 } else {
                     moveTaskToBack(true)
                 }
             }
         })
 
-        updateShieldButton()
+        btnHome.setOnClickListener {
+            showHomeChooser()
+        }
+
+        findViewById<View>(R.id.cardYtMusic).setOnClickListener {
+            openDestination(HOME_URL, showToolbar = false, modeHomeUrl = HOME_URL)
+        }
+        findViewById<View>(R.id.cardYouTube).setOnClickListener {
+            openDestination(YOUTUBE_URL, showToolbar = false, modeHomeUrl = YOUTUBE_URL)
+        }
+        findViewById<View>(R.id.cardNewTab).setOnClickListener {
+            openNewTabStartPage()
+        }
+
         checkForAppUpdate()
         webView.postDelayed({ DonationDialogHelper.maybeShow(this) }, 2500L)
 
-        val initialUrl = intent?.dataString ?: HOME_URL
-        webView.loadUrl(initialUrl)
+        val externalUrl = intent?.dataString
+        if (!externalUrl.isNullOrBlank()) {
+            openDestination(externalUrl, showToolbar = true)
+        } else {
+            homeChooserContainer.visibility = View.VISIBLE
+        }
+    }
+
+    private fun exitFullscreen() {
+        val container = fullscreenContainer ?: return
+        webView.evaluateJavascript(
+            "document.querySelectorAll('video').forEach(function(v){ v.style.objectFit=''; v.style.transform=''; });",
+            null
+        )
+        (window.decorView as? ViewGroup)?.removeView(container)
+        fullscreenContainer = null
+        customView = null
+        customViewCallback?.onCustomViewHidden()
+        customViewCallback = null
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            window.attributes = window.attributes.apply {
+                layoutInDisplayCutoutMode =
+                    WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_DEFAULT
+            }
+        }
+        requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+        WindowInsetsControllerCompat(window, window.decorView).show(WindowInsetsCompat.Type.systemBars())
+    }
+
+    private fun showHomeChooser() {
+        toolbar.visibility = View.GONE
+        homeChooserContainer.visibility = View.VISIBLE
+    }
+
+    private fun openDestination(url: String, showToolbar: Boolean, modeHomeUrl: String? = null) {
+        currentModeHomeUrl = modeHomeUrl
+        homeChooserContainer.visibility = View.GONE
+        toolbar.visibility = if (showToolbar) View.VISIBLE else View.GONE
+        webView.clearHistory()
+        webView.loadUrl(url)
     }
 
     override fun onResume() {
@@ -250,8 +405,93 @@ class BrowserActivity : AppCompatActivity() {
         super.onNewIntent(intent)
         val url = intent.dataString
         if (!url.isNullOrBlank()) {
-            webView.loadUrl(url)
+            openDestination(url, showToolbar = true)
         }
+    }
+
+    private fun openNewTabStartPage() {
+        currentModeHomeUrl = null
+        homeChooserContainer.visibility = View.GONE
+        toolbar.visibility = View.VISIBLE
+        urlBar.setText("")
+        webView.clearHistory()
+        val html = """
+            <!doctype html>
+            <html>
+            <head>
+              <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+              <style>
+                * { box-sizing: border-box; margin: 0; padding: 0; }
+                body {
+                  background: #09090b;
+                  color: #f4f4f5;
+                  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+                  min-height: 100vh;
+                  display: flex;
+                  flex-direction: column;
+                  align-items: center;
+                  justify-content: center;
+                  padding: 24px;
+                }
+                .brand {
+                  font-size: 26px;
+                  font-weight: 800;
+                  letter-spacing: -0.02em;
+                  margin-bottom: 20px;
+                  background: linear-gradient(90deg, #10b981, #14b8a6, #ff6b1a);
+                  -webkit-background-clip: text;
+                  -webkit-text-fill-color: transparent;
+                }
+                form { width: 100%; max-width: 440px; }
+                .box {
+                  display: flex;
+                  align-items: center;
+                  background: #14141b;
+                  border: 1px solid #272733;
+                  border-radius: 999px;
+                  padding: 6px 8px 6px 18px;
+                }
+                input {
+                  flex: 1;
+                  background: transparent;
+                  border: none;
+                  outline: none;
+                  color: #fff;
+                  font-size: 15px;
+                }
+                button {
+                  background: #10b981;
+                  color: #09090b;
+                  border: none;
+                  border-radius: 999px;
+                  padding: 9px 18px;
+                  font-size: 13px;
+                  font-weight: 700;
+                }
+              </style>
+            </head>
+            <body>
+              <div class="brand">Melox Search</div>
+              <form onsubmit="go(event)">
+                <div class="box">
+                  <input id="q" type="text" placeholder="Search Google or enter URL..." autofocus />
+                  <button type="submit">Go</button>
+                </div>
+              </form>
+              <script>
+                function go(e) {
+                  e.preventDefault();
+                  var v = document.getElementById('q').value.trim();
+                  if (!v) return;
+                  if (/^https?:\/\//i.test(v)) { location.href = v; }
+                  else if (v.indexOf('.') !== -1 && v.indexOf(' ') === -1) { location.href = 'https://' + v; }
+                  else { location.href = 'https://www.google.com/search?q=' + encodeURIComponent(v); }
+                }
+              </script>
+            </body>
+            </html>
+        """.trimIndent()
+        webView.loadDataWithBaseURL("https://melox.local/", html, "text/html", "utf-8", null)
     }
 
     private fun navigateToInput(input: String) {
@@ -264,19 +504,6 @@ class BrowserActivity : AppCompatActivity() {
             else -> "https://www.google.com/search?q=${URLEncoder.encode(trimmed, "UTF-8")}"
         }
         webView.loadUrl(ShieldsBlocker.stripTrackingParams(targetUrl))
-    }
-
-    private fun updateShieldButton() {
-        val count = ShieldsBlocker.getBlockedCount()
-        if (ShieldsBlocker.enabled) {
-            btnShield.text = "Shield $count"
-            btnShield.setBackgroundColor(Color.parseColor("#10B981"))
-            btnShield.setTextColor(Color.parseColor("#09090B"))
-        } else {
-            btnShield.text = "Off"
-            btnShield.setBackgroundColor(Color.parseColor("#27272A"))
-            btnShield.setTextColor(Color.parseColor("#A1A1AA"))
-        }
     }
 
     private fun injectBackgroundAndAdBlockScripts() {
@@ -347,11 +574,48 @@ class BrowserActivity : AppCompatActivity() {
                 if (!document.getElementById(styleId) && document.head) {
                   var st = document.createElement('style');
                   st.id = styleId;
-                  st.textContent = 'ytmusic-mealbar-promo-renderer, .ytp-ad-module, .ytp-ad-overlay-container, ytd-ad-slot-renderer { display: none !important; }';
+                  st.textContent = 'ytmusic-mealbar-promo-renderer, .ytp-ad-module, .ytp-ad-overlay-container, ytd-ad-slot-renderer, ytm-reel-shelf-renderer, ytm-shorts-lockup-view-model, ytm-rich-section-renderer:has(ytm-reel-shelf-renderer), ytm-rich-section-renderer:has(ytm-shorts-lockup-view-model), ytm-pivot-bar-item-renderer:has(.pivot-shorts), ytm-pivot-bar-item-renderer:has([aria-label*="Shorts" i]), ytm-open-app-button-renderer, .open-app-button, ytm-upsell-dialog-renderer, ytmusic-nav-bar a.ytmusic-logo, ytmusic-nav-bar ytmusic-logo, ytmusic-nav-bar .left-content a[href="/"], #SIvCob, .uU7dJb, .o3j99.c93Gbe { display: none !important; } ytmusic-nav-bar, ytm-mobile-topbar-renderer { background: #09090B !important; background-color: #09090B !important; height: 46px !important; min-height: 46px !important; padding-top: 0 !important; } ytmusic-app-layout > #nav-bar-background { background: #09090B !important; }';
                   document.head.appendChild(st);
                 }
+                function hideYouTubeShorts() {
+                  if (location.hostname.indexOf('google.') !== -1 && location.pathname === '/') {
+                    document.querySelectorAll('#SIvCob, .uU7dJb, .o3j99.c93Gbe, [aria-label*="Trending" i]').forEach(function(el) {
+                      el.style.display = 'none';
+                    });
+                    document.querySelectorAll('div, section').forEach(function(el) {
+                      if (el.children.length <= 2 && (el.textContent || '').trim().toLowerCase() === 'trending searches') {
+                        var box = el.parentElement;
+                        if (box) box.style.display = 'none';
+                      }
+                    });
+                  }
+                  if (location.hostname.indexOf('youtube.com') === -1) return;
+                  document.querySelectorAll('ytm-reel-shelf-renderer, ytm-shorts-lockup-view-model, ytm-open-app-button-renderer, .open-app-button, ytmusic-nav-bar a.ytmusic-logo, ytmusic-nav-bar ytmusic-logo, ytmusic-nav-bar .left-content a[href="/"]').forEach(function(el) {
+                    el.style.display = 'none';
+                  });
+                  document.querySelectorAll('ytm-mobile-topbar-renderer a, ytm-mobile-topbar-renderer button, ytm-app a, ytm-app button').forEach(function(el) {
+                    var t = (el.textContent || '').trim().toLowerCase();
+                    var lbl = (el.getAttribute('aria-label') || '').trim().toLowerCase();
+                    if (t === 'open app' || lbl === 'open app') {
+                      var wrap = el.closest('ytm-open-app-button-renderer, .yt-spec-button-view-model') || el;
+                      wrap.style.display = 'none';
+                    }
+                  });
+                  document.querySelectorAll('ytm-pivot-bar-item-renderer').forEach(function(tab) {
+                    var txt = (tab.textContent || '').trim().toLowerCase();
+                    if (txt === 'shorts' || tab.querySelector('.pivot-shorts, [aria-label*="Shorts" i]')) {
+                      tab.style.display = 'none';
+                    }
+                  });
+                  document.querySelectorAll('a[href*="/shorts/"]').forEach(function(a) {
+                    var card = a.closest('ytm-rich-section-renderer, ytm-reel-shelf-renderer, grid-shelf-view-model, ytm-video-with-context-renderer, ytm-rich-item-renderer, ytd-rich-section-renderer, ytd-reel-shelf-renderer');
+                    if (card) card.style.display = 'none';
+                  });
+                }
+                hideYouTubeShorts();
                 setInterval(function() {
                   if (!window.__meloxShieldsEnabled) return;
+                  hideYouTubeShorts();
                   var player = document.querySelector('#movie_player');
                   var v = document.querySelector('video');
                   if (player && player.classList.contains('ad-showing')) {
