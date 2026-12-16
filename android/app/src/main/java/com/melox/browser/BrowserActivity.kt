@@ -513,7 +513,9 @@ class BrowserActivity : AppCompatActivity() {
                 view: WebView?,
                 request: WebResourceRequest?
             ): WebResourceResponse? {
-                if (ShieldsBlocker.shouldBlock(request?.url)) {
+                val pageHost = try { Uri.parse(tab.url).host } catch (_: Exception) { null }
+                val isMain = request?.isForMainFrame ?: false
+                if (ShieldsBlocker.shouldBlock(request?.url, pageHost, isMain)) {
                     return ShieldsBlocker.emptyResponse(request?.url)
                 }
                 return super.shouldInterceptRequest(view, request)
@@ -762,6 +764,7 @@ class BrowserActivity : AppCompatActivity() {
         updated.put(JSONObject().apply {
             put("title", title)
             put("url", url)
+            put("ts", System.currentTimeMillis())
         })
         for (i in 0 until arr.length()) {
             if (updated.length() >= maxItems) break
@@ -906,7 +909,7 @@ class BrowserActivity : AppCompatActivity() {
             })
         } else if (arr.length() > 0) {
             btnRow.addView(Button(this).apply {
-                text = "Delete All"
+                text = if (prefsName == "melox_history") "Delete Options" else "Delete All"
                 isAllCaps = false
                 setTextColor(Color.parseColor("#EF4444"))
                 setBackgroundResource(R.drawable.bg_chip_default)
@@ -915,9 +918,44 @@ class BrowserActivity : AppCompatActivity() {
                     marginEnd = (8 * dp).toInt()
                 }
                 setOnClickListener {
-                    prefs.edit().remove("items").apply()
-                    dialog.dismiss()
-                    Toast.makeText(this@BrowserActivity, "Cleared", Toast.LENGTH_SHORT).show()
+                    if (prefsName != "melox_history") {
+                        prefs.edit().remove("items").apply()
+                        dialog.dismiss()
+                        Toast.makeText(this@BrowserActivity, "Cleared", Toast.LENGTH_SHORT).show()
+                        return@setOnClickListener
+                    }
+                    val options = arrayOf("Last 1 Hour", "Last 24 Hours", "Delete All")
+                    AlertDialog.Builder(this@BrowserActivity)
+                        .setTitle("Delete History")
+                        .setItems(options) { _, which ->
+                            val now = System.currentTimeMillis()
+                            when (which) {
+                                0, 1 -> {
+                                    val cutoff = now - if (which == 0) 3_600_000L else 86_400_000L
+                                    val kept = JSONArray()
+                                    for (k in 0 until arr.length()) {
+                                        val obj = arr.optJSONObject(k) ?: continue
+                                        val ts = obj.optLong("ts", 0L)
+                                        if (ts < cutoff) kept.put(obj)
+                                    }
+                                    prefs.edit().putString("items", kept.toString()).apply()
+                                    dialog.dismiss()
+                                    Toast.makeText(
+                                        this@BrowserActivity,
+                                        if (which == 0) "Deleted last 1 hour history" else "Deleted last 24 hours history",
+                                        Toast.LENGTH_SHORT
+                                    ).show()
+                                    showSavedListDialog(titleText, prefsName, emptyMsg, allowOpenDownloads)
+                                }
+                                2 -> {
+                                    prefs.edit().remove("items").apply()
+                                    dialog.dismiss()
+                                    Toast.makeText(this@BrowserActivity, "All history deleted", Toast.LENGTH_SHORT).show()
+                                }
+                            }
+                        }
+                        .setNegativeButton("Cancel", null)
+                        .show()
                 }
             })
         }
@@ -1712,7 +1750,52 @@ class BrowserActivity : AppCompatActivity() {
               window.__meloxShieldsEnabled = ${if (shieldsOn) "true" else "false"};
               if (window.__meloxShieldsEnabled && !window.__meloxAdBlockHooked) {
                 window.__meloxAdBlockHooked = true;
-                window.open = function() { return null; };
+                window.open = function() {
+                  return {
+                    closed: false,
+                    focus: function() {},
+                    blur: function() {},
+                    close: function() {},
+                    postMessage: function() {},
+                    location: { href: '', assign: function() {}, replace: function() {} },
+                    document: { write: function() {}, writeln: function() {}, open: function() {}, close: function() {} }
+                  };
+                };
+                if (window.Notification && Notification.requestPermission) {
+                  try { Notification.requestPermission = function() { return Promise.resolve('denied'); }; } catch (_) {}
+                }
+                if (!EventTarget.prototype.__meloxAddEvtGuarded) {
+                  EventTarget.prototype.__meloxAddEvtGuarded = true;
+                  var origAddEvt = EventTarget.prototype.addEventListener;
+                  EventTarget.prototype.addEventListener = function(type, listener, opts) {
+                    if ((this === window || this === document || this === document.body || this === document.documentElement) &&
+                        /^(click|mousedown|mouseup|touchstart|touchend|pointerdown|pointerup)$/i.test(type || '') &&
+                        typeof listener === 'function') {
+                      var src = '';
+                      try { src = Function.prototype.toString.call(listener); } catch (_) {}
+                      if (/window\.open|popunder|_blank|atob\(|fromCharCode|1xbet|adsterra|propeller|monetag|afu\.php|apu\.php/i.test(src)) {
+                        return;
+                      }
+                    }
+                    return origAddEvt.call(this, type, listener, opts);
+                  };
+                }
+                if (!HTMLAnchorElement.prototype.__meloxClickGuarded) {
+                  HTMLAnchorElement.prototype.__meloxClickGuarded = true;
+                  var origAnchorClick = HTMLAnchorElement.prototype.click;
+                  HTMLAnchorElement.prototype.click = function() {
+                    var href = (this.getAttribute('href') || '').toLowerCase();
+                    if (!this.hasAttribute('download') && href.indexOf('blob:') !== 0 && href.indexOf('data:') !== 0) {
+                      if (!this.isConnected || this.style.display === 'none' || this.style.opacity === '0') {
+                        return;
+                      }
+                      if (/1xbet|betway|melbet|popads|propeller|adsterra|monetag|clickadu|galaksion|afu\.php|apu\.php/i.test(href)) {
+                        return;
+                      }
+                    }
+                    return origAnchorClick.apply(this, arguments);
+                  };
+                }
                 function stripAdsFromJson(obj) {
                   if (!obj || typeof obj !== 'object') return obj;
                   delete obj.adPlacements;
@@ -1753,7 +1836,7 @@ class BrowserActivity : AppCompatActivity() {
                 if (!document.getElementById(styleId) && document.head) {
                   var st = document.createElement('style');
                   st.id = styleId;
-                  st.textContent = 'ytmusic-mealbar-promo-renderer, .ytp-ad-module, .ytp-ad-overlay-container, ytd-ad-slot-renderer, ytm-reel-shelf-renderer, ytm-shorts-lockup-view-model, ytm-rich-section-renderer:has(ytm-reel-shelf-renderer), ytm-rich-section-renderer:has(ytm-shorts-lockup-view-model), ytm-pivot-bar-item-renderer:has(.pivot-shorts), ytm-pivot-bar-item-renderer:has([aria-label*="Shorts" i]), ytm-open-app-button-renderer, .open-app-button, ytm-upsell-dialog-renderer, ytmusic-upsell-dialog-renderer, .ytp-speedmaster-overlay, ytm-speedmaster-edu, [class*="speedmaster"], ytmusic-nav-bar a.ytmusic-logo, ytmusic-nav-bar ytmusic-logo, ytmusic-nav-bar .left-content a[href="/"], #SIvCob, .uU7dJb, .o3j99.c93Gbe, ins.adsbygoogle, [id*="google_ads"], [id*="ad-banner"], [id*="ad_banner"], [class*="ad-banner"], [class*="ad_banner"], [class*="adsbox"], [data-ad-slot], [data-ad-client], iframe[src*="ads"], iframe[src*="doubleclick"], a[href*="1xbet" i], a[href*="1xgames" i], a[href*="betway" i], a[href*="melbet" i], a[href*="parimatch" i], img[src*="1xbet" i], img[alt*="1xbet" i], div[style*="z-index: 2147483647"], div[style*="z-index:2147483647"] { display: none !important; } ytmusic-nav-bar, ytm-mobile-topbar-renderer { background: #09090B !important; background-color: #09090B !important; height: 46px !important; min-height: 46px !important; padding-top: 0 !important; } ytmusic-app-layout > #nav-bar-background { background: #09090B !important; } html, body { overflow-y: auto !important; touch-action: auto !important; } ytmusic-app, ytmusic-app-layout { pointer-events: auto !important; }';
+                  st.textContent = 'ytmusic-mealbar-promo-renderer, .ytp-ad-module, .ytp-ad-overlay-container, ytd-ad-slot-renderer, ytm-reel-shelf-renderer, ytm-shorts-lockup-view-model, ytm-rich-section-renderer:has(ytm-reel-shelf-renderer), ytm-rich-section-renderer:has(ytm-shorts-lockup-view-model), ytm-pivot-bar-item-renderer:has(.pivot-shorts), ytm-pivot-bar-item-renderer:has([aria-label*="Shorts" i]), ytm-open-app-button-renderer, .open-app-button, ytm-upsell-dialog-renderer, ytmusic-upsell-dialog-renderer, .ytp-speedmaster-overlay, ytm-speedmaster-edu, [class*="speedmaster"], ytmusic-nav-bar a.ytmusic-logo, ytmusic-nav-bar ytmusic-logo, ytmusic-nav-bar .left-content a[href="/"], ytm-home-logo, a#home-icon, ytm-mobile-topbar-renderer ytm-home-logo, ytm-mobile-topbar-renderer a[href="/"], ytm-topbar-logo-renderer, ytd-topbar-logo-renderer, #SIvCob, .uU7dJb, .o3j99.c93Gbe, ins.adsbygoogle, [id*="google_ads"], [id*="ad-banner"], [id*="ad_banner"], [class*="ad-banner"], [class*="ad_banner"], [class*="adsbox"], [data-ad-slot], [data-ad-client], iframe[src*="ads"], iframe[src*="doubleclick"], a[href*="1xbet" i], a[href*="1xgames" i], a[href*="betway" i], a[href*="melbet" i], a[href*="parimatch" i], img[src*="1xbet" i], img[alt*="1xbet" i], div[style*="z-index: 2147483647"], div[style*="z-index:2147483647"] { display: none !important; } ytmusic-nav-bar, ytm-mobile-topbar-renderer { background: #09090B !important; background-color: #09090B !important; height: 46px !important; min-height: 46px !important; padding-top: 0 !important; } ytmusic-app-layout > #nav-bar-background { background: #09090B !important; } html, body { overflow-y: auto !important; touch-action: auto !important; } ytmusic-app, ytmusic-app-layout { pointer-events: auto !important; }';
                   document.head.appendChild(st);
                 }
                 function hideYouTubeShorts() {
@@ -1775,30 +1858,59 @@ class BrowserActivity : AppCompatActivity() {
                     document.querySelectorAll('a[href]').forEach(function(a) {
                       var img = a.querySelector('img');
                       if (!img) return;
+                      var r = img.getBoundingClientRect();
+                      var src = (img.src || '').toLowerCase();
+                      var alt = (img.alt || '').toLowerCase();
+                      var href = (a.getAttribute('href') || '').toLowerCase();
+                      if (/1xbet|1xgames|betway|melbet|parimatch|fairplay|lotus365|casino|teenpatti|rummy|aviator|crashgame|adbanner|sponsor/i.test(src + ' ' + alt + ' ' + href)) {
+                        a.style.display = 'none';
+                        return;
+                      }
+                      if (r.width >= 240 && r.height >= 35 && r.height <= 165 && (r.width / Math.max(1, r.height)) >= 2.3 && !a.closest('header, nav')) {
+                        a.style.display = 'none';
+                        return;
+                      }
                       try {
                         var u = new URL(a.href, location.href);
                         if (u.hostname && u.hostname !== location.hostname && u.hostname.indexOf(location.hostname) === -1) {
-                          var r = img.getBoundingClientRect();
-                          var src = (img.src || '').toLowerCase();
                           if (src.indexOf('.gif') !== -1 || (r.width >= 200 && r.height >= 40 && r.height <= 300)) {
                             a.style.display = 'none';
                           }
                         }
                       } catch (_) {}
                     });
-                    document.querySelectorAll('div, section, aside').forEach(function(el) {
+                    document.querySelectorAll('div, section, aside, a, span').forEach(function(el) {
                       var cs = window.getComputedStyle(el);
-                      if (cs && cs.position === 'fixed') {
-                        var r = el.getBoundingClientRect();
-                        var zi = parseInt(cs.zIndex, 10) || 0;
-                        if (zi >= 50 && r.height > 30 && r.height <= 260 && (el.querySelector('img, iframe') && el.querySelector('a'))) {
+                      if (!cs || (cs.position !== 'fixed' && cs.position !== 'absolute')) return;
+                      var r = el.getBoundingClientRect();
+                      var zi = parseInt(cs.zIndex, 10) || 0;
+                      if (cs.position === 'fixed' && zi >= 10 && r.height >= 30 && r.height <= 260 && (r.bottom >= window.innerHeight - 80 || r.top <= 80) && el.querySelector('img, iframe, ins')) {
+                        el.style.display = 'none';
+                        return;
+                      }
+                      if (zi >= 10 && r.width >= window.innerWidth * 0.65 && r.height >= window.innerHeight * 0.45) {
+                        var bg = cs.backgroundColor || '';
+                        var isTransparent = (cs.opacity === '0' || bg === 'transparent' || bg === 'rgba(0, 0, 0, 0)');
+                        var hasText = (el.textContent || '').trim().length > 0;
+                        var hasMedia = !!el.querySelector('video, img, input, button');
+                        if (isTransparent && !hasText && !hasMedia) {
                           el.style.display = 'none';
+                          el.style.pointerEvents = 'none';
                         }
+                      }
+                    });
+                    document.querySelectorAll('iframe').forEach(function(fr) {
+                      var src = (fr.getAttribute('src') || '').toLowerCase();
+                      var cs = window.getComputedStyle(fr);
+                      var zi = cs ? (parseInt(cs.zIndex, 10) || 0) : 0;
+                      if (src === 'about:blank' || (zi >= 100 && !/youtube|vimeo|player|embed|stream|hubcloud|gdflix|filepress|drive/i.test(src))) {
+                        fr.style.display = 'none';
+                        fr.style.pointerEvents = 'none';
                       }
                     });
                   }
                   if (location.hostname.indexOf('youtube.com') === -1) return;
-                  document.querySelectorAll('ytm-reel-shelf-renderer, ytm-shorts-lockup-view-model, ytm-open-app-button-renderer, .open-app-button, ytmusic-nav-bar a.ytmusic-logo, ytmusic-nav-bar ytmusic-logo, ytmusic-nav-bar .left-content a[href="/"]').forEach(function(el) {
+                  document.querySelectorAll('ytm-reel-shelf-renderer, ytm-shorts-lockup-view-model, ytm-open-app-button-renderer, .open-app-button, ytmusic-nav-bar a.ytmusic-logo, ytmusic-nav-bar ytmusic-logo, ytmusic-nav-bar .left-content a[href="/"], ytm-home-logo, a#home-icon, ytm-mobile-topbar-renderer ytm-home-logo, ytm-mobile-topbar-renderer a[href="/"], ytm-topbar-logo-renderer, ytd-topbar-logo-renderer').forEach(function(el) {
                     el.style.display = 'none';
                   });
                   document.querySelectorAll('ytmusic-nav-bar a, ytmusic-nav-bar button, ytmusic-app a, ytmusic-app button, ytm-mobile-topbar-renderer a, ytm-mobile-topbar-renderer button, ytm-app a, ytm-app button').forEach(function(el) {

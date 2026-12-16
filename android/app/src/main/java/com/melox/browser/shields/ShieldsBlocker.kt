@@ -106,7 +106,45 @@ object ShieldsBlocker {
         "pushengage.com",
         "webpushs.com",
         "izooto.com",
-        "gravitec.net"
+        "gravitec.net",
+        "galaksion.com",
+        "glksn.com",
+        "trafficforce.com",
+        "twinrdsrv.com",
+        "twinrdengine.com",
+        "magsrv.com",
+        "exdynsrv.com",
+        "dolohen.com",
+        "whoursie.com",
+        "thaudray.com",
+        "glizauaf.net",
+        "o333o.com",
+        "acint.net",
+        "richpush.co",
+        "richads.com",
+        "evadav.com",
+        "pushground.com",
+        "rollerads.com",
+        "push.house",
+        "megapu.sh",
+        "zeropark.com",
+        "adsterra.net",
+        "highrevenuegate.com",
+        "effectiveperformanceformat.com",
+        "profitabledisplaynetwork.com",
+        "profitableratecpm.com",
+        "revenuenetwork.com",
+        "wayfarerx.com",
+        "strpst.com",
+        "popmyads.com",
+        "popvertiser.com",
+        "bongacams.com",
+        "chaturbate.com",
+        "stripchat.com",
+        "livejasmin.com",
+        "camsoda.com",
+        "nutaku.net",
+        "bet365.com"
     )
 
     private val blockedHostKeywords = listOf(
@@ -133,7 +171,50 @@ object ShieldsBlocker {
         "adskeeper",
         "clickadu",
         "monetag",
-        "admaven"
+        "admaven",
+        "ad-maven",
+        "galaksion",
+        "rollerads",
+        "evadav",
+        "richads",
+        "richpush",
+        "hilltopads",
+        "mostbet",
+        "4rabet",
+        "1win",
+        "linebet",
+        "megapari",
+        "rajabets",
+        "khelo24",
+        "jungleerummy",
+        "adda52",
+        "pokerbaazi",
+        "winzo",
+        "stripchat",
+        "chaturbate",
+        "bongacams",
+        "popcash",
+        "popmyads",
+        "bet365",
+        "satta",
+        "matka",
+        "gambl",
+        "jackpot",
+        "crickex",
+        "popunder",
+        "adnetwork",
+        "adtrack"
+    )
+
+    private val spamAdTlds = listOf(
+        ".cfd", ".icu", ".rest", ".sbs", ".monster", ".quest",
+        ".buzz", ".click", ".bet", ".casino", ".win", ".loan",
+        ".xxx", ".porn", ".cam"
+    )
+
+    private val thirdPartyAdPathKeywords = listOf(
+        "/pop", "/ad/", "/adx/", "prebid", "hb_bid",
+        "telemetry", "beacon", "sponsor", "banner"
     )
 
     private val blockedPathKeywords = listOf(
@@ -161,7 +242,19 @@ object ShieldsBlocker {
         "1xbet",
         "1xgames",
         "aviator",
-        "crashgame"
+        "crashgame",
+        "pop.js",
+        "punder",
+        "inpage-push",
+        "social-bar",
+        "native-banner",
+        "/afu.php",
+        "/apu.php",
+        "/pfe/current/",
+        "zoneid=",
+        "zone_id=",
+        "bannerid=",
+        "adzone="
     )
 
     private val trackingParams = setOf(
@@ -182,7 +275,7 @@ object ShieldsBlocker {
 
     fun getBlockedCount(): Int = blockedCount.get()
 
-    fun shouldBlock(uri: Uri?): Boolean {
+    fun shouldBlock(uri: Uri?, pageHost: String? = null, isMainFrame: Boolean = false): Boolean {
         if (!enabled || uri == null) return false
         val host = uri.host?.lowercase() ?: return false
 
@@ -195,6 +288,19 @@ object ShieldsBlocker {
         if (blockedPathKeywords.any { full.contains(it) }) {
             blockedCount.incrementAndGet()
             return true
+        }
+
+        if (!isMainFrame && !pageHost.isNullOrBlank()) {
+            val basePage = pageHost.lowercase().removePrefix("www.")
+            val isThirdParty = host != basePage && !host.endsWith(".$basePage")
+            if (isThirdParty) {
+                if (spamAdTlds.any { host.endsWith(it) } ||
+                    thirdPartyAdPathKeywords.any { full.contains(it) }
+                ) {
+                    blockedCount.incrementAndGet()
+                    return true
+                }
+            }
         }
 
         if (host.endsWith("googlevideo.com") &&
