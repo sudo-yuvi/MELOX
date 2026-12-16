@@ -20,8 +20,8 @@
         android:layout_height="0dp"
         android:layout_weight="1">
 
-        <WebView
-            android:id="@+id/webView"
+        <FrameLayout
+            android:id="@+id/webContainer"
             android:layout_width="match_parent"
             android:layout_height="match_parent" />
 
@@ -197,14 +197,20 @@
         android:paddingEnd="6dp"
         android:visibility="gone">
 
-        <ImageButton
-            android:id="@+id/btnHome"
-            android:layout_width="34dp"
-            android:layout_height="34dp"
-            android:background="?attr/selectableItemBackgroundBorderless"
-            android:contentDescription="Home"
-            android:src="@android:drawable/ic_menu_compass"
-            android:tint="#10B981" />
+        <TextView
+            android:id="@+id/btnTabs"
+            android:layout_width="24dp"
+            android:layout_height="24dp"
+            android:layout_marginStart="6dp"
+            android:layout_marginEnd="4dp"
+            android:background="@drawable/bg_tab_count"
+            android:clickable="true"
+            android:focusable="true"
+            android:gravity="center"
+            android:text="1"
+            android:textColor="#F4F4F5"
+            android:textSize="11sp"
+            android:textStyle="bold" />
 
         <ImageButton
             android:id="@+id/btnBack"

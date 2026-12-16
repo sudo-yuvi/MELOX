@@ -7,10 +7,12 @@ import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
 import android.graphics.Color
+import android.graphics.drawable.ColorDrawable
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
+import android.view.Gravity
 import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.ScaleGestureDetector
@@ -19,6 +21,7 @@ import android.view.ViewGroup
 import android.view.WindowManager
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
+import android.webkit.CookieManager
 import android.webkit.JavascriptInterface
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
@@ -30,7 +33,10 @@ import android.widget.Button
 import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.ImageButton
+import android.widget.LinearLayout
 import android.widget.ProgressBar
+import android.widget.ScrollView
+import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
 import androidx.appcompat.app.AppCompatActivity
@@ -52,15 +58,34 @@ import kotlin.concurrent.thread
 
 class BrowserActivity : AppCompatActivity() {
 
-    private lateinit var webView: WebView
+    private data class BrowserTab(
+        val id: Int,
+        val webView: WebView,
+        val isPrivate: Boolean,
+        var title: String = if (isPrivate) "Private Tab" else "New Tab",
+        var url: String = "",
+        var modeHomeUrl: String? = null
+    )
+
+    private lateinit var webContainer: FrameLayout
     private lateinit var urlBar: EditText
     private lateinit var progressBar: ProgressBar
     private lateinit var toolbar: View
     private lateinit var homeChooserContainer: View
+    private lateinit var btnTabs: TextView
     private var customView: View? = null
     private var customViewCallback: WebChromeClient.CustomViewCallback? = null
     private var fullscreenContainer: FrameLayout? = null
-    private var currentModeHomeUrl: String? = null
+
+    private val tabs = mutableListOf<BrowserTab>()
+    private var activeTabIndex = 0
+    private var nextTabId = 1
+
+    private val webView: WebView
+        get() = tabs[activeTabIndex].webView
+
+    private val activeTab: BrowserTab
+        get() = tabs[activeTabIndex]
 
     companion object {
         private const val HOME_URL = "https://music.youtube.com/"
@@ -114,22 +139,153 @@ class BrowserActivity : AppCompatActivity() {
             WindowInsetsCompat.CONSUMED
         }
 
-        webView = findViewById(R.id.webView)
+        webContainer = findViewById(R.id.webContainer)
         urlBar = findViewById(R.id.urlBar)
         progressBar = findViewById(R.id.progressBar)
         toolbar = findViewById(R.id.toolbar)
         homeChooserContainer = findViewById(R.id.homeChooserContainer)
+        btnTabs = findViewById(R.id.btnTabs)
 
-        val btnHome: ImageButton = findViewById(R.id.btnHome)
         val btnBack: ImageButton = findViewById(R.id.btnBack)
         val btnRefresh: ImageButton = findViewById(R.id.btnRefresh)
         val btnNewTab: ImageButton = findViewById(R.id.btnNewTab)
 
         requestNotificationPermissionIfNeeded()
 
-        webView.settings.apply {
+        val initialTab = createTab(isPrivate = false)
+        tabs.add(initialTab)
+        webContainer.addView(
+            initialTab.webView,
+            FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+            )
+        )
+        updateTabBadge()
+
+        PlaybackService.onCommandFromNotification = { cmd ->
+            runOnUiThread {
+                val js = when {
+                    cmd == "play" -> "(function(){ if (window.__meloxActionHandlers && window.__meloxActionHandlers.play) { window.__meloxActionHandlers.play(); } else { document.querySelectorAll('audio,video').forEach(function(m){ m.play().catch(function(){}); }); } })();"
+                    cmd == "pause" -> "(function(){ if (window.__meloxActionHandlers && window.__meloxActionHandlers.pause) { window.__meloxActionHandlers.pause(); } else { document.querySelectorAll('audio,video').forEach(function(m){ m.pause(); }); } })();"
+                    cmd == "next" -> "(function(){ if (window.__meloxActionHandlers && window.__meloxActionHandlers.nexttrack) { window.__meloxActionHandlers.nexttrack(); return; } var mp = document.getElementById('movie_player'); if (mp && typeof mp.nextVideo === 'function') { mp.nextVideo(); return; } var b = document.querySelector('ytmusic-player-bar .next-button button, ytmusic-player-bar .next-button, .next-button button, .next-button, [aria-label*=\"Next\" i]'); if (b) b.click(); })();"
+                    cmd == "previous" -> "(function(){ if (window.__meloxActionHandlers && window.__meloxActionHandlers.previoustrack) { window.__meloxActionHandlers.previoustrack(); return; } var mp = document.getElementById('movie_player'); if (mp && typeof mp.previousVideo === 'function') { mp.previousVideo(); return; } var b = document.querySelector('ytmusic-player-bar .previous-button button, ytmusic-player-bar .previous-button, .previous-button button, .previous-button, [aria-label*=\"Previous\" i]'); if (b) b.click(); })();"
+                    cmd.startsWith("seek:") -> {
+                        val ms = cmd.removePrefix("seek:").toLongOrNull() ?: 0L
+                        val sec = ms / 1000.0
+                        "(function(){ var t = $sec; if (window.__meloxActionHandlers && window.__meloxActionHandlers.seekto) { window.__meloxActionHandlers.seekto({ seekTime: t }); } document.querySelectorAll('video,audio').forEach(function(m){ if (isFinite(m.duration)) m.currentTime = t; }); })();"
+                    }
+                    else -> ""
+                }
+                if (js.isNotEmpty()) {
+                    webView.evaluateJavascript(js, null)
+                }
+            }
+        }
+
+        btnBack.setOnClickListener { if (webView.canGoBack()) webView.goBack() }
+        btnRefresh.setOnClickListener { webView.reload() }
+        btnNewTab.setOnClickListener { openNewTab(isPrivate = false) }
+        btnTabs.setOnClickListener { showTabsDialog() }
+
+        urlBar.setOnEditorActionListener { _, actionId, event ->
+            val isEnter = actionId == EditorInfo.IME_ACTION_GO ||
+                (event?.keyCode == KeyEvent.KEYCODE_ENTER && event.action == KeyEvent.ACTION_DOWN)
+            if (isEnter) {
+                navigateToInput(urlBar.text.toString())
+                hideKeyboard()
+                true
+            } else {
+                false
+            }
+        }
+
+        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() {
+                if (customView != null) {
+                    exitFullscreen()
+                } else if (homeChooserContainer.visibility != View.VISIBLE) {
+                    val modeHome = activeTab.modeHomeUrl
+                    if (modeHome != null) {
+                        val cur = webView.url?.let { Uri.parse(it) }
+                        val isAtHome = cur != null &&
+                            (cur.path.isNullOrEmpty() || cur.path == "/") &&
+                            cur.query.isNullOrEmpty()
+                        if (isAtHome) {
+                            showHomeChooser()
+                        } else {
+                            webView.clearHistory()
+                            webView.loadUrl(modeHome)
+                        }
+                    } else if (webView.canGoBack()) {
+                        webView.goBack()
+                    } else {
+                        showHomeChooser()
+                    }
+                } else {
+                    moveTaskToBack(true)
+                }
+            }
+        })
+
+        findViewById<View>(R.id.cardYtMusic).setOnClickListener {
+            openDestination(HOME_URL, showToolbar = false, modeHomeUrl = HOME_URL)
+        }
+        findViewById<View>(R.id.cardYouTube).setOnClickListener {
+            openDestination(YOUTUBE_URL, showToolbar = false, modeHomeUrl = YOUTUBE_URL)
+        }
+        findViewById<View>(R.id.cardNewTab).setOnClickListener {
+            openNewTabStartPage(activeTab.isPrivate)
+        }
+
+        checkForAppUpdate()
+        rootLayout.postDelayed({ DonationDialogHelper.maybeShow(this) }, 2500L)
+
+        val externalUrl = intent?.dataString
+        if (!externalUrl.isNullOrBlank()) {
+            openDestination(externalUrl, showToolbar = true)
+        } else {
+            homeChooserContainer.visibility = View.VISIBLE
+        }
+    }
+
+    private fun exitFullscreen() {
+        val container = fullscreenContainer ?: return
+        webView.evaluateJavascript(
+            "document.querySelectorAll('video').forEach(function(v){ v.style.objectFit=''; v.style.transform=''; });",
+            null
+        )
+        (window.decorView as? ViewGroup)?.removeView(container)
+        fullscreenContainer = null
+        customView = null
+        customViewCallback?.onCustomViewHidden()
+        customViewCallback = null
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            window.attributes = window.attributes.apply {
+                layoutInDisplayCutoutMode =
+                    WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_DEFAULT
+            }
+        }
+        requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+        WindowInsetsControllerCompat(window, window.decorView).show(WindowInsetsCompat.Type.systemBars())
+    }
+
+    private fun showHomeChooser() {
+        toolbar.visibility = View.GONE
+        homeChooserContainer.visibility = View.VISIBLE
+    }
+
+    @SuppressLint("SetJavaScriptEnabled")
+    private fun createTab(isPrivate: Boolean): BrowserTab {
+        val tabId = nextTabId++
+        val wv = WebView(this)
+        val tab = BrowserTab(id = tabId, webView = wv, isPrivate = isPrivate)
+
+        wv.settings.apply {
             javaScriptEnabled = true
-            domStorageEnabled = true
+            domStorageEnabled = !isPrivate
+            databaseEnabled = !isPrivate
+            cacheMode = if (isPrivate) WebSettings.LOAD_NO_CACHE else WebSettings.LOAD_DEFAULT
             mediaPlaybackRequiresUserGesture = false
             mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
             useWideViewPort = true
@@ -139,9 +295,13 @@ class BrowserActivity : AppCompatActivity() {
             builtInZoomControls = true
             displayZoomControls = false
         }
-        webView.addJavascriptInterface(MediaBridge(), "MeloxMedia")
+        CookieManager.getInstance().apply {
+            setAcceptCookie(!isPrivate)
+            setAcceptThirdPartyCookies(wv, !isPrivate)
+        }
+        wv.addJavascriptInterface(MediaBridge(), "MeloxMedia")
 
-        webView.webViewClient = object : WebViewClient() {
+        wv.webViewClient = object : WebViewClient() {
             override fun shouldInterceptRequest(
                 view: WebView?,
                 request: WebResourceRequest?
@@ -157,6 +317,14 @@ class BrowserActivity : AppCompatActivity() {
                 request: WebResourceRequest?
             ): Boolean {
                 val raw = request?.url?.toString() ?: return false
+                if (tab.isPrivate && isLoginUrl(raw)) {
+                    Toast.makeText(
+                        this@BrowserActivity,
+                        "Private Tab: Account login is disabled",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                    return true
+                }
                 val cleaned = ShieldsBlocker.stripTrackingParams(raw)
                 if (cleaned != raw) {
                     view?.loadUrl(cleaned)
@@ -167,25 +335,32 @@ class BrowserActivity : AppCompatActivity() {
 
             override fun onPageStarted(view: WebView?, url: String?, favicon: android.graphics.Bitmap?) {
                 ShieldsBlocker.resetCount()
-                if (!url.isNullOrBlank() && url != "https://melox.local/") {
-                    urlBar.setText(url)
-                } else {
-                    urlBar.setText("")
+                tab.url = url ?: ""
+                if (tab == activeTab) {
+                    if (!url.isNullOrBlank() && url != "https://melox.local/") {
+                        urlBar.setText(url)
+                    } else {
+                        urlBar.setText("")
+                    }
+                    injectBackgroundAndAdBlockScripts()
                 }
-                injectBackgroundAndAdBlockScripts()
             }
 
             override fun onPageFinished(view: WebView?, url: String?) {
-                if (!url.isNullOrBlank() && url != "https://melox.local/") {
-                    urlBar.setText(url)
+                tab.url = url ?: ""
+                if (tab == activeTab) {
+                    if (!url.isNullOrBlank() && url != "https://melox.local/") {
+                        urlBar.setText(url)
+                    }
+                    injectBackgroundAndAdBlockScripts()
+                    injectMediaSessionObserver()
                 }
-                injectBackgroundAndAdBlockScripts()
-                injectMediaSessionObserver()
             }
         }
 
-        webView.webChromeClient = object : WebChromeClient() {
+        wv.webChromeClient = object : WebChromeClient() {
             override fun onProgressChanged(view: WebView?, newProgress: Int) {
+                if (tab != activeTab) return
                 if (newProgress in 1..99) {
                     progressBar.visibility = View.VISIBLE
                     progressBar.progress = newProgress
@@ -194,12 +369,14 @@ class BrowserActivity : AppCompatActivity() {
                 }
             }
 
-            override fun onShowCustomView(view: View?, callback: CustomViewCallback?) {
-                if (view == null) {
-                    callback?.onCustomViewHidden()
-                    return
+            override fun onReceivedTitle(view: WebView?, title: String?) {
+                if (!title.isNullOrBlank() && title != "about:blank") {
+                    tab.title = title
                 }
-                if (customView != null) {
+            }
+
+            override fun onShowCustomView(view: View?, callback: CustomViewCallback?) {
+                if (view == null || customView != null) {
                     callback?.onCustomViewHidden()
                     return
                 }
@@ -265,128 +442,260 @@ class BrowserActivity : AppCompatActivity() {
                 exitFullscreen()
             }
         }
+        return tab
+    }
 
-        PlaybackService.onCommandFromNotification = { cmd ->
-            runOnUiThread {
-                val js = when {
-                    cmd == "play" -> "(function(){ if (window.__meloxActionHandlers && window.__meloxActionHandlers.play) { window.__meloxActionHandlers.play(); } else { document.querySelectorAll('audio,video').forEach(function(m){ m.play().catch(function(){}); }); } })();"
-                    cmd == "pause" -> "(function(){ if (window.__meloxActionHandlers && window.__meloxActionHandlers.pause) { window.__meloxActionHandlers.pause(); } else { document.querySelectorAll('audio,video').forEach(function(m){ m.pause(); }); } })();"
-                    cmd == "next" -> "(function(){ if (window.__meloxActionHandlers && window.__meloxActionHandlers.nexttrack) { window.__meloxActionHandlers.nexttrack(); return; } var mp = document.getElementById('movie_player'); if (mp && typeof mp.nextVideo === 'function') { mp.nextVideo(); return; } var b = document.querySelector('ytmusic-player-bar .next-button button, ytmusic-player-bar .next-button, .next-button button, .next-button, [aria-label*=\"Next\" i]'); if (b) b.click(); })();"
-                    cmd == "previous" -> "(function(){ if (window.__meloxActionHandlers && window.__meloxActionHandlers.previoustrack) { window.__meloxActionHandlers.previoustrack(); return; } var mp = document.getElementById('movie_player'); if (mp && typeof mp.previousVideo === 'function') { mp.previousVideo(); return; } var b = document.querySelector('ytmusic-player-bar .previous-button button, ytmusic-player-bar .previous-button, .previous-button button, .previous-button, [aria-label*=\"Previous\" i]'); if (b) b.click(); })();"
-                    cmd.startsWith("seek:") -> {
-                        val ms = cmd.removePrefix("seek:").toLongOrNull() ?: 0L
-                        val sec = ms / 1000.0
-                        "(function(){ var t = $sec; if (window.__meloxActionHandlers && window.__meloxActionHandlers.seekto) { window.__meloxActionHandlers.seekto({ seekTime: t }); } document.querySelectorAll('video,audio').forEach(function(m){ if (isFinite(m.duration)) m.currentTime = t; }); })();"
-                    }
-                    else -> ""
-                }
-                if (js.isNotEmpty()) {
-                    webView.evaluateJavascript(js, null)
-                }
-            }
-        }
+    private fun isLoginUrl(url: String): Boolean {
+        val lower = url.lowercase()
+        return lower.contains("accounts.google.") ||
+            lower.contains("accounts.youtube.") ||
+            lower.contains("/servicelogin") ||
+            lower.contains("/signin") ||
+            lower.contains("login.")
+    }
 
-        btnBack.setOnClickListener { if (webView.canGoBack()) webView.goBack() }
-        btnRefresh.setOnClickListener { webView.reload() }
-        btnNewTab.setOnClickListener { openNewTabStartPage() }
-
-        urlBar.setOnEditorActionListener { _, actionId, event ->
-            val isEnter = actionId == EditorInfo.IME_ACTION_GO ||
-                (event?.keyCode == KeyEvent.KEYCODE_ENTER && event.action == KeyEvent.ACTION_DOWN)
-            if (isEnter) {
-                navigateToInput(urlBar.text.toString())
-                hideKeyboard()
-                true
-            } else {
-                false
-            }
-        }
-
-        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
-            override fun handleOnBackPressed() {
-                if (customView != null) {
-                    exitFullscreen()
-                } else if (homeChooserContainer.visibility != View.VISIBLE) {
-                    val modeHome = currentModeHomeUrl
-                    if (modeHome != null) {
-                        val cur = webView.url?.let { Uri.parse(it) }
-                        val isAtHome = cur != null &&
-                            (cur.path.isNullOrEmpty() || cur.path == "/") &&
-                            cur.query.isNullOrEmpty()
-                        if (isAtHome) {
-                            showHomeChooser()
-                        } else {
-                            webView.clearHistory()
-                            webView.loadUrl(modeHome)
-                        }
-                    } else if (webView.canGoBack()) {
-                        webView.goBack()
-                    } else {
-                        showHomeChooser()
-                    }
-                } else {
-                    moveTaskToBack(true)
-                }
-            }
-        })
-
-        btnHome.setOnClickListener {
-            showHomeChooser()
-        }
-
-        findViewById<View>(R.id.cardYtMusic).setOnClickListener {
-            openDestination(HOME_URL, showToolbar = false, modeHomeUrl = HOME_URL)
-        }
-        findViewById<View>(R.id.cardYouTube).setOnClickListener {
-            openDestination(YOUTUBE_URL, showToolbar = false, modeHomeUrl = YOUTUBE_URL)
-        }
-        findViewById<View>(R.id.cardNewTab).setOnClickListener {
-            openNewTabStartPage()
-        }
-
-        checkForAppUpdate()
-        webView.postDelayed({ DonationDialogHelper.maybeShow(this) }, 2500L)
-
-        val externalUrl = intent?.dataString
-        if (!externalUrl.isNullOrBlank()) {
-            openDestination(externalUrl, showToolbar = true)
+    private fun updateTabBadge() {
+        btnTabs.text = tabs.size.toString()
+        if (tabs.isNotEmpty() && activeTab.isPrivate) {
+            btnTabs.setBackgroundResource(R.drawable.bg_tab_count_private)
+            btnTabs.setTextColor(Color.parseColor("#E9D5FF"))
         } else {
-            homeChooserContainer.visibility = View.VISIBLE
+            btnTabs.setBackgroundResource(R.drawable.bg_tab_count)
+            btnTabs.setTextColor(Color.parseColor("#F4F4F5"))
         }
     }
 
-    private fun exitFullscreen() {
-        val container = fullscreenContainer ?: return
-        webView.evaluateJavascript(
-            "document.querySelectorAll('video').forEach(function(v){ v.style.objectFit=''; v.style.transform=''; });",
-            null
+    private fun switchToTab(index: Int) {
+        if (index !in tabs.indices) return
+        activeTabIndex = index
+        tabs.forEachIndexed { i, tab ->
+            tab.webView.visibility = if (i == index) View.VISIBLE else View.GONE
+        }
+        val tab = activeTab
+        CookieManager.getInstance().apply {
+            setAcceptCookie(!tab.isPrivate)
+            setAcceptThirdPartyCookies(tab.webView, !tab.isPrivate)
+        }
+        homeChooserContainer.visibility = View.GONE
+        toolbar.visibility = if (tab.modeHomeUrl == null) View.VISIBLE else View.GONE
+        val u = tab.url
+        urlBar.setText(if (u.isNotBlank() && u != "https://melox.local/") u else "")
+        updateTabBadge()
+    }
+
+    private fun openNewTab(isPrivate: Boolean) {
+        val newTab = createTab(isPrivate)
+        tabs.add(newTab)
+        webContainer.addView(
+            newTab.webView,
+            FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+            )
         )
-        (window.decorView as? ViewGroup)?.removeView(container)
-        fullscreenContainer = null
-        customView = null
-        customViewCallback?.onCustomViewHidden()
-        customViewCallback = null
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-            window.attributes = window.attributes.apply {
-                layoutInDisplayCutoutMode =
-                    WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_DEFAULT
+        switchToTab(tabs.lastIndex)
+        openNewTabStartPage(isPrivate)
+    }
+
+    private fun closeTab(index: Int) {
+        if (index !in tabs.indices) return
+        val removed = tabs.removeAt(index)
+        removed.webView.stopLoading()
+        webContainer.removeView(removed.webView)
+        removed.webView.destroy()
+        if (removed.isPrivate) {
+            CookieManager.getInstance().removeSessionCookies(null)
+        }
+
+        if (tabs.isEmpty()) {
+            val fresh = createTab(isPrivate = false)
+            tabs.add(fresh)
+            webContainer.addView(
+                fresh.webView,
+                FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.MATCH_PARENT
+                )
+            )
+            activeTabIndex = 0
+            updateTabBadge()
+            showHomeChooser()
+        } else {
+            val nextIdx = minOf(activeTabIndex, tabs.lastIndex)
+            switchToTab(nextIdx)
+        }
+    }
+
+    private fun showTabsDialog() {
+        val dp = resources.displayMetrics.density
+        val pad = (18 * dp).toInt()
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(pad, pad, pad, pad)
+            setBackgroundResource(R.drawable.bg_donation_dialog)
+        }
+
+        val header = TextView(this).apply {
+            text = "Open Tabs (${tabs.size})"
+            setTextColor(Color.WHITE)
+            textSize = 17f
+            setTypeface(typeface, android.graphics.Typeface.BOLD)
+        }
+        root.addView(header)
+
+        val listScroll = ScrollView(this).apply {
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply {
+                topMargin = (12 * dp).toInt()
             }
         }
-        requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
-        WindowInsetsControllerCompat(window, window.decorView).show(WindowInsetsCompat.Type.systemBars())
-    }
+        val listLayout = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+        }
+        listScroll.addView(listLayout)
+        root.addView(listScroll)
 
-    private fun showHomeChooser() {
-        toolbar.visibility = View.GONE
-        homeChooserContainer.visibility = View.VISIBLE
+        val dialog = AlertDialog.Builder(this)
+            .setView(root)
+            .create()
+        dialog.window?.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+
+        tabs.forEachIndexed { idx, tab ->
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding((12 * dp).toInt(), (10 * dp).toInt(), (10 * dp).toInt(), (10 * dp).toInt())
+                setBackgroundResource(
+                    if (idx == activeTabIndex) R.drawable.bg_chooser_card else R.drawable.bg_chip_default
+                )
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply {
+                    bottomMargin = (8 * dp).toInt()
+                }
+                setOnClickListener {
+                    switchToTab(idx)
+                    dialog.dismiss()
+                }
+            }
+
+            val titleCol = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            }
+            val titleLabel = TextView(this).apply {
+                val prefix = if (tab.isPrivate) "🕶 Private · " else ""
+                text = prefix + tab.title.ifBlank { if (tab.isPrivate) "Private Tab" else "New Tab" }
+                setTextColor(if (tab.isPrivate) Color.parseColor("#E9D5FF") else Color.WHITE)
+                textSize = 13.5f
+                maxLines = 1
+                setTypeface(typeface, android.graphics.Typeface.BOLD)
+            }
+            val urlLabel = TextView(this).apply {
+                text = if (tab.url.isBlank() || tab.url == "https://melox.local/") {
+                    if (tab.isPrivate) "No cookies · Login disabled" else "Melox Search"
+                } else {
+                    tab.url
+                }
+                setTextColor(Color.parseColor("#71717A"))
+                textSize = 11f
+                maxLines = 1
+            }
+            titleCol.addView(titleLabel)
+            titleCol.addView(urlLabel)
+
+            val closeBtn = TextView(this).apply {
+                text = "✕"
+                setTextColor(Color.parseColor("#A1A1AA"))
+                textSize = 15f
+                setPadding((12 * dp).toInt(), (6 * dp).toInt(), (8 * dp).toInt(), (6 * dp).toInt())
+                setOnClickListener {
+                    dialog.dismiss()
+                    closeTab(idx)
+                }
+            }
+
+            row.addView(titleCol)
+            row.addView(closeBtn)
+            listLayout.addView(row)
+        }
+
+        val actionsRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply {
+                topMargin = (8 * dp).toInt()
+            }
+        }
+
+        val btnAddNormal = Button(this).apply {
+            text = "+ New Tab"
+            isAllCaps = false
+            setTextColor(Color.parseColor("#09090B"))
+            setBackgroundResource(R.drawable.bg_chip_selected)
+            textSize = 12.5f
+            layoutParams = LinearLayout.LayoutParams(0, (40 * dp).toInt(), 1f).apply {
+                marginEnd = (6 * dp).toInt()
+            }
+            setOnClickListener {
+                dialog.dismiss()
+                openNewTab(isPrivate = false)
+            }
+        }
+
+        val btnAddPrivate = Button(this).apply {
+            text = "🕶 Private Tab"
+            isAllCaps = false
+            setTextColor(Color.parseColor("#E9D5FF"))
+            setBackgroundResource(R.drawable.bg_tab_count_private)
+            textSize = 12.5f
+            layoutParams = LinearLayout.LayoutParams(0, (40 * dp).toInt(), 1f).apply {
+                marginEnd = (6 * dp).toInt()
+            }
+            setOnClickListener {
+                dialog.dismiss()
+                openNewTab(isPrivate = true)
+            }
+        }
+
+        val btnGoHome = Button(this).apply {
+            text = "Home"
+            isAllCaps = false
+            setTextColor(Color.WHITE)
+            setBackgroundResource(R.drawable.bg_chip_default)
+            textSize = 12.5f
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, (40 * dp).toInt())
+            setPadding((14 * dp).toInt(), 0, (14 * dp).toInt(), 0)
+            setOnClickListener {
+                dialog.dismiss()
+                showHomeChooser()
+            }
+        }
+
+        actionsRow.addView(btnAddNormal)
+        actionsRow.addView(btnAddPrivate)
+        actionsRow.addView(btnGoHome)
+        root.addView(actionsRow)
+
+        dialog.show()
     }
 
     private fun openDestination(url: String, showToolbar: Boolean, modeHomeUrl: String? = null) {
-        currentModeHomeUrl = modeHomeUrl
+        if (activeTab.isPrivate && isLoginUrl(url)) {
+            Toast.makeText(this, "Private Tab: Account login is disabled", Toast.LENGTH_SHORT).show()
+            return
+        }
+        activeTab.modeHomeUrl = modeHomeUrl
         homeChooserContainer.visibility = View.GONE
         toolbar.visibility = if (showToolbar) View.VISIBLE else View.GONE
         webView.clearHistory()
         webView.loadUrl(url)
+        updateTabBadge()
     }
 
     override fun onResume() {
@@ -409,12 +718,18 @@ class BrowserActivity : AppCompatActivity() {
         }
     }
 
-    private fun openNewTabStartPage() {
-        currentModeHomeUrl = null
+    private fun openNewTabStartPage(isPrivate: Boolean = activeTab.isPrivate) {
+        activeTab.modeHomeUrl = null
+        activeTab.title = if (isPrivate) "Private Tab" else "New Tab"
+        activeTab.url = ""
         homeChooserContainer.visibility = View.GONE
         toolbar.visibility = View.VISIBLE
         urlBar.setText("")
         webView.clearHistory()
+        val heading = if (isPrivate) "Melox Private" else "Melox Search"
+        val sub = if (isPrivate) "No cookies · No account login allowed" else ""
+        val accent = if (isPrivate) "#C084FC" else "#10b981"
+        val grad = if (isPrivate) "#a855f7, #ec4899" else "#10b981, #14b8a6, #ff6b1a"
         val html = """
             <!doctype html>
             <html>
@@ -437,10 +752,15 @@ class BrowserActivity : AppCompatActivity() {
                   font-size: 26px;
                   font-weight: 800;
                   letter-spacing: -0.02em;
-                  margin-bottom: 20px;
-                  background: linear-gradient(90deg, #10b981, #14b8a6, #ff6b1a);
+                  margin-bottom: 8px;
+                  background: linear-gradient(90deg, $grad);
                   -webkit-background-clip: text;
                   -webkit-text-fill-color: transparent;
+                }
+                .sub {
+                  font-size: 12px;
+                  color: #a1a1aa;
+                  margin-bottom: 18px;
                 }
                 form { width: 100%; max-width: 440px; }
                 .box {
@@ -460,7 +780,7 @@ class BrowserActivity : AppCompatActivity() {
                   font-size: 15px;
                 }
                 button {
-                  background: #10b981;
+                  background: $accent;
                   color: #09090b;
                   border: none;
                   border-radius: 999px;
@@ -471,7 +791,8 @@ class BrowserActivity : AppCompatActivity() {
               </style>
             </head>
             <body>
-              <div class="brand">Melox Search</div>
+              <div class="brand">$heading</div>
+              ${if (sub.isNotEmpty()) "<div class=\"sub\">$sub</div>" else "<div style=\"height:12px\"></div>"}
               <form onsubmit="go(event)">
                 <div class="box">
                   <input id="q" type="text" placeholder="Search Google or enter URL..." autofocus />
@@ -492,6 +813,7 @@ class BrowserActivity : AppCompatActivity() {
             </html>
         """.trimIndent()
         webView.loadDataWithBaseURL("https://melox.local/", html, "text/html", "utf-8", null)
+        updateTabBadge()
     }
 
     private fun navigateToInput(input: String) {
