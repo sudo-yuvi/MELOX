@@ -4,6 +4,8 @@ import android.Manifest
 import android.annotation.SuppressLint
 import android.app.AlertDialog
 import android.app.DownloadManager
+import android.app.NotificationChannel
+import android.app.NotificationManager
 import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
@@ -15,6 +17,8 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Environment
+import android.os.Handler
+import android.os.Looper
 import android.provider.Settings
 import android.view.Gravity
 import android.view.KeyEvent
@@ -48,6 +52,7 @@ import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.app.ActivityCompat
+import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import androidx.core.view.ViewCompat
@@ -744,19 +749,182 @@ class BrowserActivity : AppCompatActivity() {
                 if (!userAgent.isNullOrBlank()) addRequestHeader("User-Agent", userAgent)
                 setTitle(fileName)
                 setDescription("Downloading via Melox Player")
-                setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
+                try {
+                    setNotificationVisibility(DownloadManager.Request.VISIBILITY_HIDDEN)
+                } catch (_: Exception) {
+                    setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
+                }
                 setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, fileName)
             }
             val dm = getSystemService(DOWNLOAD_SERVICE) as DownloadManager
-            dm.enqueue(request)
-            recordDownload(fileName, url)
+            val dmId = dm.enqueue(request)
+            recordDownload(fileName, url, dmId)
+            startDownloadProgressTracker()
             Toast.makeText(this, "Downloading $fileName...", Toast.LENGTH_SHORT).show()
         } catch (e: Exception) {
             Toast.makeText(this, "Download failed: ${e.message ?: "Error"}", Toast.LENGTH_LONG).show()
         }
     }
 
-    private fun recordJsonEntry(prefsName: String, title: String, url: String, maxItems: Int = 50) {
+    private val downloadSpeedSamples = HashMap<Long, Pair<Long, Long>>()
+    private val downloadTrackerHandler = Handler(Looper.getMainLooper())
+    private var downloadTrackerRunnable: Runnable? = null
+    private var activeDownloadsDialogUpdater: (() -> Unit)? = null
+
+    private data class DownloadProgressInfo(
+        val status: Int,
+        val downloaded: Long,
+        val total: Long,
+        val speedBytesPerSec: Long,
+        val percent: Int
+    )
+
+    private fun formatByteSize(bytes: Long): String {
+        if (bytes < 0) return "0 B"
+        if (bytes < 1024L) return "$bytes B"
+        val kb = bytes / 1024.0
+        if (kb < 1024.0) return String.format("%.1f KB", kb)
+        val mb = kb / 1024.0
+        if (mb < 1024.0) return String.format("%.1f MB", mb)
+        val gb = mb / 1024.0
+        return String.format("%.2f GB", gb)
+    }
+
+    private fun queryDownloadProgress(dm: DownloadManager, dmId: Long): DownloadProgressInfo? {
+        if (dmId <= 0L) return null
+        val cursor = try {
+            dm.query(DownloadManager.Query().setFilterById(dmId))
+        } catch (_: Exception) {
+            null
+        } ?: return null
+        cursor.use { c ->
+            if (!c.moveToFirst()) return null
+            val statusIdx = c.getColumnIndex(DownloadManager.COLUMN_STATUS)
+            val dlIdx = c.getColumnIndex(DownloadManager.COLUMN_BYTES_DOWNLOADED_SO_FAR)
+            val totIdx = c.getColumnIndex(DownloadManager.COLUMN_TOTAL_SIZE_BYTES)
+            val status = if (statusIdx >= 0) c.getInt(statusIdx) else DownloadManager.STATUS_PENDING
+            val downloaded = if (dlIdx >= 0) c.getLong(dlIdx).coerceAtLeast(0L) else 0L
+            val total = if (totIdx >= 0) c.getLong(totIdx) else -1L
+            val now = System.currentTimeMillis()
+            val prev = downloadSpeedSamples[dmId]
+            var speed = 0L
+            if (status == DownloadManager.STATUS_RUNNING) {
+                if (prev != null && now > prev.second) {
+                    val dtMs = (now - prev.second).coerceAtLeast(250L)
+                    val delta = (downloaded - prev.first).coerceAtLeast(0L)
+                    speed = (delta * 1000L) / dtMs
+                }
+                downloadSpeedSamples[dmId] = downloaded to now
+            } else {
+                downloadSpeedSamples.remove(dmId)
+            }
+            val percent = if (total > 0L) ((downloaded * 100L) / total).toInt().coerceIn(0, 100) else 0
+            return DownloadProgressInfo(status, downloaded, total, speed, percent)
+        }
+    }
+
+    private fun ensureDownloadNotificationChannel(nm: NotificationManager) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && nm.getNotificationChannel("melox_downloads_ch") == null) {
+            val ch = NotificationChannel(
+                "melox_downloads_ch",
+                "Downloads",
+                NotificationManager.IMPORTANCE_LOW
+            ).apply {
+                setShowBadge(false)
+            }
+            nm.createNotificationChannel(ch)
+        }
+    }
+
+    private fun startDownloadProgressTracker() {
+        if (downloadTrackerRunnable != null) return
+        val dm = getSystemService(DOWNLOAD_SERVICE) as DownloadManager
+        val nm = getSystemService(NOTIFICATION_SERVICE) as NotificationManager
+        ensureDownloadNotificationChannel(nm)
+
+        val task = object : Runnable {
+            override fun run() {
+                val prefs = getSharedPreferences("melox_downloads", MODE_PRIVATE)
+                val raw = prefs.getString("items", "[]") ?: "[]"
+                val arr = try { JSONArray(raw) } catch (_: Exception) { JSONArray() }
+                var hasActive = false
+                var prefsChanged = false
+
+                for (i in 0 until arr.length()) {
+                    val obj = arr.optJSONObject(i) ?: continue
+                    val dmId = obj.optLong("dmId", -1L)
+                    if (dmId <= 0L) continue
+                    val info = queryDownloadProgress(dm, dmId) ?: continue
+                    val title = obj.optString("title", "Download")
+                    val notifId = (dmId % 100000L).toInt() + 4000
+
+                    when (info.status) {
+                        DownloadManager.STATUS_RUNNING,
+                        DownloadManager.STATUS_PENDING,
+                        DownloadManager.STATUS_PAUSED -> {
+                            hasActive = true
+                            val totalText = if (info.total > 0L) formatByteSize(info.total) else "..."
+                            val speedText = if (info.status == DownloadManager.STATUS_PAUSED) {
+                                "Paused"
+                            } else if (info.speedBytesPerSec > 0L) {
+                                "${formatByteSize(info.speedBytesPerSec)}/s"
+                            } else {
+                                "Starting..."
+                            }
+                            val line = if (info.total > 0L) {
+                                "${info.percent}% • ${formatByteSize(info.downloaded)} / $totalText • $speedText"
+                            } else {
+                                "${formatByteSize(info.downloaded)} • $speedText"
+                            }
+                            val notif = NotificationCompat.Builder(this@BrowserActivity, "melox_downloads_ch")
+                                .setSmallIcon(android.R.drawable.stat_sys_download)
+                                .setContentTitle(title)
+                                .setContentText(line)
+                                .setProgress(100, info.percent, info.total <= 0L)
+                                .setOngoing(true)
+                                .setOnlyAlertOnce(true)
+                                .build()
+                            try { nm.notify(notifId, notif) } catch (_: SecurityException) {}
+                        }
+                        DownloadManager.STATUS_SUCCESSFUL,
+                        DownloadManager.STATUS_FAILED -> {
+                            if (!obj.optBoolean("notified", false)) {
+                                obj.put("notified", true)
+                                prefsChanged = true
+                                val doneText = if (info.status == DownloadManager.STATUS_SUCCESSFUL) {
+                                    "Completed • ${formatByteSize(info.total.coerceAtLeast(info.downloaded))}"
+                                } else {
+                                    "Download failed"
+                                }
+                                val notif = NotificationCompat.Builder(this@BrowserActivity, "melox_downloads_ch")
+                                    .setSmallIcon(android.R.drawable.stat_sys_download_done)
+                                    .setContentTitle(title)
+                                    .setContentText(doneText)
+                                    .setProgress(0, 0, false)
+                                    .setOngoing(false)
+                                    .setAutoCancel(true)
+                                    .build()
+                                try { nm.notify(notifId, notif) } catch (_: SecurityException) {}
+                            }
+                        }
+                    }
+                }
+                if (prefsChanged) {
+                    prefs.edit().putString("items", arr.toString()).apply()
+                }
+                activeDownloadsDialogUpdater?.invoke()
+                if (hasActive) {
+                    downloadTrackerHandler.postDelayed(this, 1000L)
+                } else {
+                    downloadTrackerRunnable = null
+                }
+            }
+        }
+        downloadTrackerRunnable = task
+        downloadTrackerHandler.post(task)
+    }
+
+    private fun recordJsonEntry(prefsName: String, title: String, url: String, maxItems: Int = 50, dmId: Long = -1L) {
         val prefs = getSharedPreferences(prefsName, MODE_PRIVATE)
         val raw = prefs.getString("items", "[]") ?: "[]"
         val arr = try { JSONArray(raw) } catch (_: Exception) { JSONArray() }
@@ -765,6 +933,7 @@ class BrowserActivity : AppCompatActivity() {
             put("title", title)
             put("url", url)
             put("ts", System.currentTimeMillis())
+            if (dmId > 0L) put("dmId", dmId)
         })
         for (i in 0 until arr.length()) {
             if (updated.length() >= maxItems) break
@@ -776,130 +945,141 @@ class BrowserActivity : AppCompatActivity() {
         prefs.edit().putString("items", updated.toString()).apply()
     }
 
-    private fun recordDownload(fileName: String, url: String) {
-        recordJsonEntry("melox_downloads", fileName, url, 40)
+    private fun recordDownload(fileName: String, url: String, dmId: Long = -1L) {
+        recordJsonEntry("melox_downloads", fileName, url, 40, dmId)
     }
 
     private fun recordHistory(title: String, url: String) {
         recordJsonEntry("melox_history", title, url, 60)
     }
 
+    private fun formatDateSectionHeader(ts: Long): String {
+        if (ts <= 0L) return "Earlier"
+        val calItem = java.util.Calendar.getInstance().apply { timeInMillis = ts }
+        val calToday = java.util.Calendar.getInstance()
+        val calYesterday = java.util.Calendar.getInstance().apply {
+            add(java.util.Calendar.DAY_OF_YEAR, -1)
+        }
+        val fmt = java.text.SimpleDateFormat("d MMM yyyy", java.util.Locale.getDefault())
+        val dateStr = fmt.format(java.util.Date(ts))
+        return when {
+            calItem.get(java.util.Calendar.YEAR) == calToday.get(java.util.Calendar.YEAR) &&
+                calItem.get(java.util.Calendar.DAY_OF_YEAR) == calToday.get(java.util.Calendar.DAY_OF_YEAR) ->
+                "Today - $dateStr"
+            calItem.get(java.util.Calendar.YEAR) == calYesterday.get(java.util.Calendar.YEAR) &&
+                calItem.get(java.util.Calendar.DAY_OF_YEAR) == calYesterday.get(java.util.Calendar.DAY_OF_YEAR) ->
+                "Yesterday - $dateStr"
+            else -> dateStr
+        }
+    }
+
     private fun showSavedListDialog(titleText: String, prefsName: String, emptyMsg: String, allowOpenDownloads: Boolean = false) {
         val prefs = getSharedPreferences(prefsName, MODE_PRIVATE)
-        val raw = prefs.getString("items", "[]") ?: "[]"
-        val arr = try { JSONArray(raw) } catch (_: Exception) { JSONArray() }
-
         val dp = resources.displayMetrics.density
-        val pad = (18 * dp).toInt()
+        val padH = (16 * dp).toInt()
+        val bgColor = Color.parseColor("#09090B")
+        val dividerColor = Color.parseColor("#1F2028")
+
+        val dialog = android.app.Dialog(this, android.R.style.Theme_DeviceDefault_NoActionBar)
+
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(pad, pad, pad, pad)
-            setBackgroundResource(R.drawable.bg_donation_dialog)
+            setBackgroundColor(bgColor)
+            layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+        }
+        ViewCompat.setOnApplyWindowInsetsListener(root) { v, insets ->
+            val sysBars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
+            v.setPadding(sysBars.left, sysBars.top, sysBars.right, sysBars.bottom)
+            insets
+        }
+
+        val topBar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(padH, (14 * dp).toInt(), (10 * dp).toInt(), (10 * dp).toInt())
         }
         val hdr = TextView(this).apply {
             text = titleText
             setTextColor(Color.WHITE)
-            textSize = 17f
+            textSize = 20f
             setTypeface(typeface, android.graphics.Typeface.BOLD)
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         }
-        root.addView(hdr)
+        val searchBox = EditText(this).apply {
+            hint = "Search $titleText..."
+            setHintTextColor(Color.parseColor("#71717A"))
+            setTextColor(Color.WHITE)
+            textSize = 14f
+            visibility = View.GONE
+            setBackgroundResource(R.drawable.bg_chip_default)
+            setPadding((14 * dp).toInt(), (9 * dp).toInt(), (14 * dp).toInt(), (9 * dp).toInt())
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply {
+                marginStart = padH
+                marginEnd = padH
+                bottomMargin = (8 * dp).toInt()
+            }
+        }
+        val searchBtn = TextView(this).apply {
+            text = "🔍"
+            textSize = 18f
+            setTextColor(Color.WHITE)
+            setPadding((10 * dp).toInt(), (6 * dp).toInt(), (10 * dp).toInt(), (6 * dp).toInt())
+            setOnClickListener {
+                if (searchBox.visibility == View.VISIBLE) {
+                    searchBox.setText("")
+                    searchBox.visibility = View.GONE
+                } else {
+                    searchBox.visibility = View.VISIBLE
+                    searchBox.requestFocus()
+                }
+            }
+        }
+        val closeBtn = TextView(this).apply {
+            text = "✕"
+            textSize = 20f
+            setTextColor(Color.WHITE)
+            setPadding((10 * dp).toInt(), (6 * dp).toInt(), (10 * dp).toInt(), (6 * dp).toInt())
+            setOnClickListener { dialog.dismiss() }
+        }
+        topBar.addView(hdr)
+        topBar.addView(searchBtn)
+        topBar.addView(closeBtn)
+        root.addView(topBar)
+        root.addView(searchBox)
+
+        val actionBar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(padH, (4 * dp).toInt(), padH, (12 * dp).toInt())
+        }
+        val dm = if (allowOpenDownloads) getSystemService(DOWNLOAD_SERVICE) as DownloadManager else null
+        val downloadRowHolders = mutableListOf<Triple<Long, TextView, ProgressBar>>()
 
         val scroll = ScrollView(this).apply {
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply { topMargin = (12 * dp).toInt() }
+                0,
+                1f
+            )
         }
-        val list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val list = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(0, (4 * dp).toInt(), 0, (24 * dp).toInt())
+        }
         scroll.addView(list)
-        root.addView(scroll)
 
-        val dialog = AlertDialog.Builder(this).setView(root).create()
-        dialog.window?.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+        var renderList: (String) -> Unit = {}
 
-        if (arr.length() == 0) {
-            list.addView(TextView(this).apply {
-                text = emptyMsg
-                setTextColor(Color.parseColor("#71717A"))
-                textSize = 13f
-                setPadding(0, (8 * dp).toInt(), 0, (12 * dp).toInt())
-            })
-        } else {
-            val count = minOf(arr.length(), 20)
-            for (i in 0 until count) {
-                val obj = arr.optJSONObject(i) ?: continue
-                val t = obj.optString("title", "Page")
-                val u = obj.optString("url", "")
-                val row = LinearLayout(this).apply {
-                    orientation = LinearLayout.HORIZONTAL
-                    gravity = Gravity.CENTER_VERTICAL
-                    setBackgroundResource(R.drawable.bg_chip_default)
-                    setPadding((12 * dp).toInt(), (10 * dp).toInt(), (8 * dp).toInt(), (10 * dp).toInt())
-                    layoutParams = LinearLayout.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT,
-                        ViewGroup.LayoutParams.WRAP_CONTENT
-                    ).apply { bottomMargin = (8 * dp).toInt() }
-                    setOnClickListener {
-                        dialog.dismiss()
-                        if (u.isNotBlank()) webView.loadUrl(u)
-                    }
-                }
-                val textCol = LinearLayout(this).apply {
-                    orientation = LinearLayout.VERTICAL
-                    layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-                }
-                textCol.addView(TextView(this).apply {
-                    text = t
-                    setTextColor(Color.WHITE)
-                    textSize = 13f
-                    maxLines = 1
-                    setTypeface(typeface, android.graphics.Typeface.BOLD)
-                })
-                textCol.addView(TextView(this).apply {
-                    text = u
-                    setTextColor(Color.parseColor("#71717A"))
-                    textSize = 11f
-                    maxLines = 1
-                })
-                val delBtn = TextView(this).apply {
-                    text = "✕"
-                    setTextColor(Color.parseColor("#EF4444"))
-                    textSize = 16f
-                    setTypeface(typeface, android.graphics.Typeface.BOLD)
-                    setPadding((10 * dp).toInt(), (4 * dp).toInt(), (6 * dp).toInt(), (4 * dp).toInt())
-                    setOnClickListener {
-                        val updated = JSONArray()
-                        for (j in 0 until arr.length()) {
-                            if (j != i) updated.put(arr.get(j))
-                        }
-                        prefs.edit().putString("items", updated.toString()).apply()
-                        dialog.dismiss()
-                        showSavedListDialog(titleText, prefsName, emptyMsg, allowOpenDownloads)
-                    }
-                }
-                row.addView(textCol)
-                row.addView(delBtn)
-                list.addView(row)
-            }
-        }
-
-        val btnRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply { topMargin = (8 * dp).toInt() }
-        }
         if (allowOpenDownloads) {
-            btnRow.addView(Button(this).apply {
-                text = "System Downloads"
-                isAllCaps = false
-                setTextColor(Color.parseColor("#09090B"))
-                setBackgroundResource(R.drawable.bg_chip_selected)
-                textSize = 12.5f
-                layoutParams = LinearLayout.LayoutParams(0, (40 * dp).toInt(), 1f).apply {
-                    marginEnd = (8 * dp).toInt()
-                }
+            actionBar.addView(TextView(this).apply {
+                text = "Open System Downloads"
+                setTextColor(Color.parseColor("#8AB4F8"))
+                textSize = 14f
+                setTypeface(typeface, android.graphics.Typeface.BOLD)
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
                 setOnClickListener {
                     dialog.dismiss()
                     try {
@@ -907,20 +1087,31 @@ class BrowserActivity : AppCompatActivity() {
                     } catch (_: Exception) {}
                 }
             })
-        } else if (arr.length() > 0) {
-            btnRow.addView(Button(this).apply {
-                text = if (prefsName == "melox_history") "Delete Options" else "Delete All"
-                isAllCaps = false
+            actionBar.addView(TextView(this).apply {
+                text = "Clear list"
                 setTextColor(Color.parseColor("#EF4444"))
-                setBackgroundResource(R.drawable.bg_chip_default)
-                textSize = 12.5f
-                layoutParams = LinearLayout.LayoutParams(0, (40 * dp).toInt(), 1f).apply {
-                    marginEnd = (8 * dp).toInt()
-                }
+                textSize = 13f
                 setOnClickListener {
+                    prefs.edit().remove("items").apply()
+                    renderList(searchBox.text.toString())
+                    Toast.makeText(this@BrowserActivity, "Downloads list cleared", Toast.LENGTH_SHORT).show()
+                }
+            })
+        } else {
+            actionBar.addView(TextView(this).apply {
+                text = if (prefsName == "melox_history") "Delete browsing data..." else "Delete all bookmarks..."
+                setTextColor(Color.parseColor("#8AB4F8"))
+                textSize = 14f
+                setTypeface(typeface, android.graphics.Typeface.BOLD)
+                setOnClickListener {
+                    val curArr = try { JSONArray(prefs.getString("items", "[]") ?: "[]") } catch (_: Exception) { JSONArray() }
+                    if (curArr.length() == 0) {
+                        Toast.makeText(this@BrowserActivity, emptyMsg, Toast.LENGTH_SHORT).show()
+                        return@setOnClickListener
+                    }
                     if (prefsName != "melox_history") {
                         prefs.edit().remove("items").apply()
-                        dialog.dismiss()
+                        renderList(searchBox.text.toString())
                         Toast.makeText(this@BrowserActivity, "Cleared", Toast.LENGTH_SHORT).show()
                         return@setOnClickListener
                     }
@@ -933,23 +1124,22 @@ class BrowserActivity : AppCompatActivity() {
                                 0, 1 -> {
                                     val cutoff = now - if (which == 0) 3_600_000L else 86_400_000L
                                     val kept = JSONArray()
-                                    for (k in 0 until arr.length()) {
-                                        val obj = arr.optJSONObject(k) ?: continue
+                                    for (k in 0 until curArr.length()) {
+                                        val obj = curArr.optJSONObject(k) ?: continue
                                         val ts = obj.optLong("ts", 0L)
                                         if (ts < cutoff) kept.put(obj)
                                     }
                                     prefs.edit().putString("items", kept.toString()).apply()
-                                    dialog.dismiss()
+                                    renderList(searchBox.text.toString())
                                     Toast.makeText(
                                         this@BrowserActivity,
                                         if (which == 0) "Deleted last 1 hour history" else "Deleted last 24 hours history",
                                         Toast.LENGTH_SHORT
                                     ).show()
-                                    showSavedListDialog(titleText, prefsName, emptyMsg, allowOpenDownloads)
                                 }
                                 2 -> {
                                     prefs.edit().remove("items").apply()
-                                    dialog.dismiss()
+                                    renderList(searchBox.text.toString())
                                     Toast.makeText(this@BrowserActivity, "All history deleted", Toast.LENGTH_SHORT).show()
                                 }
                             }
@@ -959,16 +1149,209 @@ class BrowserActivity : AppCompatActivity() {
                 }
             })
         }
-        btnRow.addView(Button(this).apply {
-            text = "Close"
-            isAllCaps = false
-            setTextColor(Color.WHITE)
-            setBackgroundResource(R.drawable.bg_chip_default)
-            textSize = 12.5f
-            layoutParams = LinearLayout.LayoutParams(0, (40 * dp).toInt(), 1f)
-            setOnClickListener { dialog.dismiss() }
+        root.addView(actionBar)
+        root.addView(View(this).apply {
+            setBackgroundColor(dividerColor)
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, (1 * dp).toInt())
         })
-        root.addView(btnRow)
+        root.addView(scroll)
+
+        val refreshDownloadRows = {
+            if (allowOpenDownloads && dm != null) {
+                for ((dmId, subTv, pb) in downloadRowHolders) {
+                    val info = queryDownloadProgress(dm, dmId)
+                    if (info == null) {
+                        pb.visibility = View.GONE
+                    } else {
+                        when (info.status) {
+                            DownloadManager.STATUS_RUNNING,
+                            DownloadManager.STATUS_PENDING,
+                            DownloadManager.STATUS_PAUSED -> {
+                                pb.visibility = View.VISIBLE
+                                pb.isIndeterminate = info.total <= 0L
+                                pb.progress = info.percent
+                                val totalTxt = if (info.total > 0L) formatByteSize(info.total) else "..."
+                                val spdTxt = if (info.status == DownloadManager.STATUS_PAUSED) "Paused" else if (info.speedBytesPerSec > 0L) "${formatByteSize(info.speedBytesPerSec)}/s" else "Starting..."
+                                subTv.text = if (info.total > 0L) {
+                                    "${info.percent}% • ${formatByteSize(info.downloaded)} / $totalTxt • $spdTxt"
+                                } else {
+                                    "${formatByteSize(info.downloaded)} • $spdTxt"
+                                }
+                            }
+                            DownloadManager.STATUS_SUCCESSFUL -> {
+                                pb.visibility = View.VISIBLE
+                                pb.isIndeterminate = false
+                                pb.progress = 100
+                                subTv.text = "Completed • ${formatByteSize(info.total.coerceAtLeast(info.downloaded))}"
+                            }
+                            DownloadManager.STATUS_FAILED -> {
+                                pb.visibility = View.GONE
+                                subTv.text = "Failed"
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        renderList = { queryText ->
+            list.removeAllViews()
+            downloadRowHolders.clear()
+            val arr = try { JSONArray(prefs.getString("items", "[]") ?: "[]") } catch (_: Exception) { JSONArray() }
+            val q = queryText.trim().lowercase()
+            var shown = 0
+            var lastDateHeader = ""
+
+            for (i in 0 until arr.length()) {
+                val obj = arr.optJSONObject(i) ?: continue
+                val t = obj.optString("title", "Page")
+                val u = obj.optString("url", "")
+                val ts = obj.optLong("ts", 0L)
+                val dmId = obj.optLong("dmId", -1L)
+                if (q.isNotEmpty() && !t.lowercase().contains(q) && !u.lowercase().contains(q)) continue
+
+                val dateHeader = formatDateSectionHeader(ts)
+                if (dateHeader != lastDateHeader) {
+                    lastDateHeader = dateHeader
+                    list.addView(TextView(this).apply {
+                        text = dateHeader
+                        setTextColor(Color.parseColor("#9CA3AF"))
+                        textSize = 13f
+                        setTypeface(typeface, android.graphics.Typeface.BOLD)
+                        setPadding(padH, (14 * dp).toInt(), padH, (8 * dp).toInt())
+                    })
+                }
+
+                val row = LinearLayout(this).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                    setPadding(padH, (10 * dp).toInt(), (10 * dp).toInt(), (10 * dp).toInt())
+                    setOnClickListener {
+                        dialog.dismiss()
+                        if (allowOpenDownloads) {
+                            try {
+                                startActivity(Intent(DownloadManager.ACTION_VIEW_DOWNLOADS))
+                            } catch (_: Exception) {}
+                        } else if (u.isNotBlank()) {
+                            webView.loadUrl(u)
+                        }
+                    }
+                }
+
+                val hostLabel = try {
+                    Uri.parse(u).host?.removePrefix("www.") ?: u
+                } catch (_: Exception) { u }
+                val badgeChar = if (allowOpenDownloads) "⬇" else hostLabel.firstOrNull()?.uppercaseChar()?.toString() ?: "M"
+                val badge = TextView(this).apply {
+                    text = badgeChar
+                    gravity = Gravity.CENTER
+                    setTextColor(Color.WHITE)
+                    textSize = 14f
+                    setTypeface(typeface, android.graphics.Typeface.BOLD)
+                    background = android.graphics.drawable.GradientDrawable().apply {
+                        shape = android.graphics.drawable.GradientDrawable.OVAL
+                        setColor(Color.parseColor("#1E202B"))
+                    }
+                    layoutParams = LinearLayout.LayoutParams((36 * dp).toInt(), (36 * dp).toInt()).apply {
+                        marginEnd = (14 * dp).toInt()
+                    }
+                }
+
+                val textCol = LinearLayout(this).apply {
+                    orientation = LinearLayout.VERTICAL
+                    layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                }
+                textCol.addView(TextView(this).apply {
+                    text = t
+                    setTextColor(Color.WHITE)
+                    textSize = 14f
+                    maxLines = 1
+                    ellipsize = android.text.TextUtils.TruncateAt.END
+                })
+                val subTv = TextView(this).apply {
+                    text = hostLabel
+                    setTextColor(Color.parseColor("#9CA3AF"))
+                    textSize = 12f
+                    maxLines = 1
+                    ellipsize = android.text.TextUtils.TruncateAt.END
+                }
+                textCol.addView(subTv)
+                if (allowOpenDownloads && dmId > 0L) {
+                    val pb = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
+                        max = 100
+                        progress = 0
+                        layoutParams = LinearLayout.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT,
+                            (4 * dp).toInt()
+                        ).apply { topMargin = (6 * dp).toInt() }
+                    }
+                    textCol.addView(pb)
+                    downloadRowHolders.add(Triple(dmId, subTv, pb))
+                }
+
+                val delBtn = TextView(this).apply {
+                    text = "✕"
+                    setTextColor(Color.parseColor("#9CA3AF"))
+                    textSize = 17f
+                    setPadding((12 * dp).toInt(), (6 * dp).toInt(), (8 * dp).toInt(), (6 * dp).toInt())
+                    setOnClickListener {
+                        if (allowOpenDownloads && dmId > 0L) {
+                            try { dm?.remove(dmId) } catch (_: Exception) {}
+                            try {
+                                val nm = getSystemService(NOTIFICATION_SERVICE) as NotificationManager
+                                nm.cancel((dmId % 100000L).toInt() + 4000)
+                            } catch (_: Exception) {}
+                        }
+                        val updated = JSONArray()
+                        for (j in 0 until arr.length()) {
+                            if (j != i) updated.put(arr.get(j))
+                        }
+                        prefs.edit().putString("items", updated.toString()).apply()
+                        renderList(searchBox.text.toString())
+                    }
+                }
+                row.addView(badge)
+                row.addView(textCol)
+                row.addView(delBtn)
+                list.addView(row)
+                shown++
+            }
+
+            if (shown == 0) {
+                list.addView(TextView(this).apply {
+                    text = if (q.isNotEmpty()) "No matching results" else emptyMsg
+                    setTextColor(Color.parseColor("#71717A"))
+                    textSize = 14f
+                    setPadding(padH, (24 * dp).toInt(), padH, (12 * dp).toInt())
+                })
+            }
+
+            if (allowOpenDownloads && downloadRowHolders.isNotEmpty()) {
+                refreshDownloadRows()
+            }
+        }
+
+        searchBox.addTextChangedListener(object : android.text.TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
+                renderList(s?.toString() ?: "")
+            }
+            override fun afterTextChanged(s: android.text.Editable?) {}
+        })
+
+        renderList("")
+        if (allowOpenDownloads && downloadRowHolders.isNotEmpty()) {
+            activeDownloadsDialogUpdater = refreshDownloadRows
+            dialog.setOnDismissListener { activeDownloadsDialogUpdater = null }
+            startDownloadProgressTracker()
+        }
+        dialog.setContentView(root)
+        dialog.window?.apply {
+            setBackgroundDrawable(ColorDrawable(bgColor))
+            statusBarColor = bgColor
+            navigationBarColor = bgColor
+            setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+        }
         dialog.show()
     }
 
