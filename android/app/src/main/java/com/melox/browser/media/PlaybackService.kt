@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.media.AudioManager
 import android.net.wifi.WifiManager
 import android.os.Handler
 import android.os.IBinder
@@ -42,6 +43,27 @@ class PlaybackService : Service() {
     private var wakeLock: PowerManager.WakeLock? = null
     private var wifiLock: WifiManager.WifiLock? = null
     private val mainHandler = Handler(Looper.getMainLooper())
+    private var audioManager: AudioManager? = null
+    private var pausedByCall = false
+
+    private val callMonitorRunnable = object : Runnable {
+        override fun run() {
+            val mode = audioManager?.mode ?: AudioManager.MODE_NORMAL
+            val inCall = mode == AudioManager.MODE_RINGTONE ||
+                mode == AudioManager.MODE_IN_CALL ||
+                mode == AudioManager.MODE_IN_COMMUNICATION
+            if (inCall && isPlaying) {
+                pausedByCall = true
+                onCommandFromNotification?.invoke("pause")
+            } else if (!inCall && pausedByCall) {
+                pausedByCall = false
+                onCommandFromNotification?.invoke("play")
+            }
+            if (isPlaying || pausedByCall) {
+                mainHandler.postDelayed(this, 1000L)
+            }
+        }
+    }
 
     private var currentTitle = "Melox Player"
     private var currentSubtitle = "Playing media"
@@ -53,6 +75,7 @@ class PlaybackService : Service() {
 
     override fun onCreate() {
         super.onCreate()
+        audioManager = getSystemService(Context.AUDIO_SERVICE) as AudioManager
 
         mediaSession = MediaSessionCompat(this, "MeloxPlayerMedia").apply {
             setCallback(object : MediaSessionCompat.Callback() {
@@ -139,9 +162,15 @@ class PlaybackService : Service() {
 
     private fun updateSessionAndNotification() {
         if (isPlaying) {
+            pausedByCall = false
             acquireLocks()
+            mainHandler.removeCallbacks(callMonitorRunnable)
+            mainHandler.postDelayed(callMonitorRunnable, 1000L)
         } else {
             releaseLocks()
+            if (!pausedByCall) {
+                mainHandler.removeCallbacks(callMonitorRunnable)
+            }
         }
 
         val state = if (isPlaying) PlaybackStateCompat.STATE_PLAYING else PlaybackStateCompat.STATE_PAUSED
@@ -211,6 +240,8 @@ class PlaybackService : Service() {
     }
 
     private fun stopPlaybackService() {
+        pausedByCall = false
+        mainHandler.removeCallbacks(callMonitorRunnable)
         onCommandFromNotification?.invoke("pause")
         releaseLocks()
         stopForeground(STOP_FOREGROUND_REMOVE)
@@ -218,6 +249,8 @@ class PlaybackService : Service() {
     }
 
     override fun onDestroy() {
+        pausedByCall = false
+        mainHandler.removeCallbacks(callMonitorRunnable)
         releaseLocks()
         mediaSession.release()
         super.onDestroy()

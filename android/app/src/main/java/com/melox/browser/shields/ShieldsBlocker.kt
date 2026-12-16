@@ -43,7 +43,97 @@ object ShieldsBlocker {
         "pixel.facebook.com",
         "ads.twitter.com",
         "analytics.tiktok.com",
-        "ads.tiktok.com"
+        "ads.tiktok.com",
+        "popads.net",
+        "popcash.net",
+        "propellerads.com",
+        "propu.sh",
+        "adsterra.com",
+        "highcpmgate.com",
+        "topcreativeformat.com",
+        "effectivegatecpm.com",
+        "profitablegatecpm.com",
+        "admaven.com",
+        "exoclick.com",
+        "realsrv.com",
+        "trafficjunky.net",
+        "juicyads.com",
+        "mgid.com",
+        "revcontent.com",
+        "adblade.com",
+        "adcash.com",
+        "hilltopads.net",
+        "clickadu.com",
+        "monetag.com",
+        "alwingulla.com",
+        "onclickalgo.com",
+        "a-ads.com",
+        "coinzilla.com",
+        "bidvertiser.com",
+        "infolinks.com",
+        "media.net",
+        "advertising.com",
+        "mc.yandex.ru",
+        "adcolony.com",
+        "applovin.com",
+        "unityads.unity3d.com",
+        "vungle.com",
+        "chartboost.com",
+        "syndication.realsrv.com",
+        "tsyndicate.com",
+        "acscdn.com",
+        "onclkds.com",
+        "clksite.com",
+        "clickaine.com",
+        "trafficstars.com",
+        "exosrv.com",
+        "adskeeper.com",
+        "sharethrough.com",
+        "casalemedia.com",
+        "3lift.com",
+        "smartadserver.com",
+        "indexww.com",
+        "yieldmo.com",
+        "bidswitch.net",
+        "lijit.com",
+        "mathtag.com",
+        "adform.net",
+        "serving-sys.com",
+        "flashtalking.com",
+        "doubleverify.com",
+        "adsafeprotected.com",
+        "onesignal.com",
+        "pushengage.com",
+        "webpushs.com",
+        "izooto.com",
+        "gravitec.net"
+    )
+
+    private val blockedHostKeywords = listOf(
+        "1xbet",
+        "1xpartners",
+        "betway",
+        "melbet",
+        "parimatch",
+        "dafabet",
+        "fairplay",
+        "lotus365",
+        "reddyanna",
+        "teenpatti",
+        "rummy",
+        "casino",
+        "popads",
+        "propeller",
+        "adsterra",
+        "adserver",
+        "adsystem",
+        "adservice",
+        "doubleclick",
+        "googlesyndication",
+        "adskeeper",
+        "clickadu",
+        "monetag",
+        "admaven"
     )
 
     private val blockedPathKeywords = listOf(
@@ -55,7 +145,23 @@ object ShieldsBlocker {
         "/youtubei/v1/player/ad_break",
         "/get_midroll_info",
         "/ad_data_204",
-        "/generate_204?ad"
+        "/generate_204?ad",
+        "/adserver",
+        "/adunit",
+        "/adframe",
+        "/adbanner",
+        "/popunder",
+        "/interstitial",
+        "/vast.",
+        "/vmap",
+        "/ads/",
+        "/adv/",
+        "banner_ad",
+        "sponsor_ad",
+        "1xbet",
+        "1xgames",
+        "aviator",
+        "crashgame"
     )
 
     private val trackingParams = setOf(
@@ -80,7 +186,7 @@ object ShieldsBlocker {
         if (!enabled || uri == null) return false
         val host = uri.host?.lowercase() ?: return false
 
-        if (isHostBlocked(host)) {
+        if (isHostBlocked(host) || blockedHostKeywords.any { host.contains(it) }) {
             blockedCount.incrementAndGet()
             return true
         }
@@ -112,7 +218,18 @@ object ShieldsBlocker {
         return false
     }
 
-    fun emptyResponse(): WebResourceResponse {
+    fun emptyResponse(uri: Uri? = null): WebResourceResponse {
+        val path = uri?.path?.lowercase() ?: ""
+        if (path.contains("ad_break") || path.contains("get_midroll_info")) {
+            return WebResourceResponse(
+                "application/json",
+                "utf-8",
+                200,
+                "OK",
+                emptyMap(),
+                ByteArrayInputStream("{}".toByteArray())
+            )
+        }
         return WebResourceResponse(
             "text/plain",
             "utf-8",

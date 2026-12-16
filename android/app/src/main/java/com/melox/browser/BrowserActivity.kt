@@ -3,14 +3,18 @@ package com.melox.browser
 import android.Manifest
 import android.annotation.SuppressLint
 import android.app.AlertDialog
+import android.app.DownloadManager
 import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.drawable.ColorDrawable
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.Environment
 import android.provider.Settings
 import android.view.Gravity
 import android.view.KeyEvent
@@ -23,6 +27,8 @@ import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
 import android.webkit.CookieManager
 import android.webkit.JavascriptInterface
+import android.webkit.JsResult
+import android.webkit.URLUtil
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
@@ -33,6 +39,7 @@ import android.widget.Button
 import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.ImageButton
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.ScrollView
@@ -48,6 +55,7 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import com.melox.browser.media.PlaybackService
 import com.melox.browser.shields.ShieldsBlocker
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.io.FileOutputStream
@@ -64,7 +72,9 @@ class BrowserActivity : AppCompatActivity() {
         val isPrivate: Boolean,
         var title: String = if (isPrivate) "Private Tab" else "New Tab",
         var url: String = "",
-        var modeHomeUrl: String? = null
+        var modeHomeUrl: String? = null,
+        var preview: Bitmap? = null,
+        var isDesktopMode: Boolean = false
     )
 
     private lateinit var webContainer: FrameLayout
@@ -72,6 +82,10 @@ class BrowserActivity : AppCompatActivity() {
     private lateinit var progressBar: ProgressBar
     private lateinit var toolbar: View
     private lateinit var homeChooserContainer: View
+    private lateinit var tabSwitcherOverlay: View
+    private lateinit var tabGridContainer: LinearLayout
+    private lateinit var tvTabSwitcherTitle: TextView
+    private lateinit var btnHomeOpenTabs: TextView
     private lateinit var btnTabs: TextView
     private var customView: View? = null
     private var customViewCallback: WebChromeClient.CustomViewCallback? = null
@@ -123,6 +137,15 @@ class BrowserActivity : AppCompatActivity() {
                 }
             }
         }
+
+        @JavascriptInterface
+        fun recordSearch(query: String) {
+            runOnUiThread {
+                if (!activeTab.isPrivate) {
+                    recordSearchQuery(query)
+                }
+            }
+        }
     }
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -144,10 +167,12 @@ class BrowserActivity : AppCompatActivity() {
         progressBar = findViewById(R.id.progressBar)
         toolbar = findViewById(R.id.toolbar)
         homeChooserContainer = findViewById(R.id.homeChooserContainer)
+        tabSwitcherOverlay = findViewById(R.id.tabSwitcherOverlay)
+        tabGridContainer = findViewById(R.id.tabGridContainer)
+        tvTabSwitcherTitle = findViewById(R.id.tvTabSwitcherTitle)
+        btnHomeOpenTabs = findViewById(R.id.btnHomeOpenTabs)
         btnTabs = findViewById(R.id.btnTabs)
 
-        val btnBack: ImageButton = findViewById(R.id.btnBack)
-        val btnRefresh: ImageButton = findViewById(R.id.btnRefresh)
         val btnNewTab: ImageButton = findViewById(R.id.btnNewTab)
 
         requestNotificationPermissionIfNeeded()
@@ -177,16 +202,36 @@ class BrowserActivity : AppCompatActivity() {
                     }
                     else -> ""
                 }
-                if (js.isNotEmpty()) {
-                    webView.evaluateJavascript(js, null)
+                if (js.isNotEmpty() && tabs.isNotEmpty()) {
+                    val targetWv = if (activeTab.modeHomeUrl == HOME_URL || activeTab.modeHomeUrl == YOUTUBE_URL || activeTab.url.contains("youtube.com")) {
+                        webView
+                    } else {
+                        tabs.firstOrNull {
+                            it.modeHomeUrl == HOME_URL || it.modeHomeUrl == YOUTUBE_URL || it.url.contains("youtube.com")
+                        }?.webView ?: webView
+                    }
+                    targetWv.evaluateJavascript(js, null)
                 }
             }
         }
 
-        btnBack.setOnClickListener { if (webView.canGoBack()) webView.goBack() }
-        btnRefresh.setOnClickListener { webView.reload() }
         btnNewTab.setOnClickListener { openNewTab(isPrivate = false) }
-        btnTabs.setOnClickListener { showTabsDialog() }
+        btnTabs.setOnClickListener { showTabSwitcher() }
+        findViewById<View>(R.id.btnMore).setOnClickListener { showBrowserMenu() }
+
+        btnHomeOpenTabs.setOnClickListener { showTabSwitcher() }
+        findViewById<View>(R.id.btnSwitcherPrivate).setOnClickListener {
+            tabSwitcherOverlay.visibility = View.GONE
+            openNewTab(isPrivate = true)
+        }
+        findViewById<View>(R.id.btnSwitcherNewTab).setOnClickListener {
+            tabSwitcherOverlay.visibility = View.GONE
+            openNewTab(isPrivate = false)
+        }
+        findViewById<View>(R.id.btnSwitcherHome).setOnClickListener {
+            tabSwitcherOverlay.visibility = View.GONE
+            showHomeChooser()
+        }
 
         urlBar.setOnEditorActionListener { _, actionId, event ->
             val isEnter = actionId == EditorInfo.IME_ACTION_GO ||
@@ -204,6 +249,8 @@ class BrowserActivity : AppCompatActivity() {
             override fun handleOnBackPressed() {
                 if (customView != null) {
                     exitFullscreen()
+                } else if (tabSwitcherOverlay.visibility == View.VISIBLE) {
+                    tabSwitcherOverlay.visibility = View.GONE
                 } else if (homeChooserContainer.visibility != View.VISIBLE) {
                     val modeHome = activeTab.modeHomeUrl
                     if (modeHome != null) {
@@ -212,10 +259,23 @@ class BrowserActivity : AppCompatActivity() {
                             (cur.path.isNullOrEmpty() || cur.path == "/") &&
                             cur.query.isNullOrEmpty()
                         if (isAtHome) {
-                            showHomeChooser()
+                            if (modeHome == HOME_URL) {
+                                promptLeaveMediaToHome("YT Music")
+                            } else {
+                                showHomeChooser()
+                            }
                         } else {
-                            webView.clearHistory()
-                            webView.loadUrl(modeHome)
+                            if (modeHome == HOME_URL) {
+                                webView.evaluateJavascript(
+                                    "(function(){ var h = document.querySelector('ytmusic-pivot-bar-item-renderer a[href=\"/\"], ytmusic-guide-entry-renderer a[href=\"/\"], ytmusic-nav-bar a.ytmusic-logo'); if (h) { h.click(); } else if (history.length > 1) { history.go(-(history.length - 1)); } })();",
+                                    null
+                                )
+                            } else {
+                                webView.evaluateJavascript(
+                                    "(function(){ var h = document.querySelector('ytm-pivot-bar-item-renderer a[href=\"/\"], a#home-icon, ytm-home-logo a, ytm-mobile-topbar-renderer a[href=\"/\"]'); if (h) { h.click(); } else if (history.length > 1) { history.go(-(history.length - 1)); } })();",
+                                    null
+                                )
+                            }
                         }
                     } else if (webView.canGoBack()) {
                         webView.goBack()
@@ -229,13 +289,17 @@ class BrowserActivity : AppCompatActivity() {
         })
 
         findViewById<View>(R.id.cardYtMusic).setOnClickListener {
-            openDestination(HOME_URL, showToolbar = false, modeHomeUrl = HOME_URL)
+            openFromHome(HOME_URL, showToolbar = false, modeHomeUrl = HOME_URL)
         }
         findViewById<View>(R.id.cardYouTube).setOnClickListener {
-            openDestination(YOUTUBE_URL, showToolbar = false, modeHomeUrl = YOUTUBE_URL)
+            openFromHome(YOUTUBE_URL, showToolbar = false, modeHomeUrl = YOUTUBE_URL)
         }
         findViewById<View>(R.id.cardNewTab).setOnClickListener {
-            openNewTabStartPage(activeTab.isPrivate)
+            if (activeTab.url.isNotBlank() || activeTab.modeHomeUrl != null) {
+                openNewTab(isPrivate = false)
+            } else {
+                openNewTabStartPage(isPrivate = false)
+            }
         }
 
         checkForAppUpdate()
@@ -252,7 +316,7 @@ class BrowserActivity : AppCompatActivity() {
     private fun exitFullscreen() {
         val container = fullscreenContainer ?: return
         webView.evaluateJavascript(
-            "document.querySelectorAll('video').forEach(function(v){ v.style.objectFit=''; v.style.transform=''; });",
+            "(function(){ var s = document.getElementById('__melox_video_zoom'); if (s) s.remove(); })();",
             null
         )
         (window.decorView as? ViewGroup)?.removeView(container)
@@ -270,9 +334,146 @@ class BrowserActivity : AppCompatActivity() {
         WindowInsetsControllerCompat(window, window.decorView).show(WindowInsetsCompat.Type.systemBars())
     }
 
+    private fun captureTabPreview(tab: BrowserTab) {
+        val wv = tab.webView
+        if (wv.width <= 0 || wv.height <= 0) return
+        try {
+            val targetW = 320
+            val targetH = ((wv.height.toFloat() / wv.width.toFloat()) * targetW).toInt().coerceIn(220, 560)
+            val bmp = Bitmap.createBitmap(targetW, targetH, Bitmap.Config.RGB_565)
+            val canvas = Canvas(bmp)
+            val scale = targetW.toFloat() / wv.width.toFloat()
+            canvas.scale(scale, scale)
+            wv.draw(canvas)
+            tab.preview = bmp
+        } catch (_: Exception) {
+            // Ignore preview capture failures
+        }
+    }
+
+    private fun promptLeaveMediaToHome(appLabel: String) {
+        val dp = resources.displayMetrics.density
+        val pad = (20 * dp).toInt()
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(pad, pad, pad, pad)
+            setBackgroundResource(R.drawable.bg_donation_dialog)
+        }
+
+        val title = TextView(this).apply {
+            text = "$appLabel se Home jayein?"
+            setTextColor(Color.WHITE)
+            textSize = 17f
+            setTypeface(typeface, android.graphics.Typeface.BOLD)
+        }
+        val msg = TextView(this).apply {
+            text = "Playback ko background me chalte rakhein ya completely band karke Home par jayein?"
+            setTextColor(Color.parseColor("#A1A1AA"))
+            textSize = 13f
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply {
+                topMargin = (8 * dp).toInt()
+                bottomMargin = (16 * dp).toInt()
+            }
+        }
+        root.addView(title)
+        root.addView(msg)
+
+        val dialog = AlertDialog.Builder(this)
+            .setView(root)
+            .setCancelable(true)
+            .create()
+        dialog.window?.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+
+        val btnPlayWithHome = Button(this).apply {
+            text = "Play with Home"
+            isAllCaps = false
+            setTextColor(Color.parseColor("#09090B"))
+            setBackgroundResource(R.drawable.bg_chip_selected)
+            textSize = 14f
+            setTypeface(typeface, android.graphics.Typeface.BOLD)
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                (44 * dp).toInt()
+            ).apply {
+                bottomMargin = (8 * dp).toInt()
+            }
+            setOnClickListener {
+                dialog.dismiss()
+                showHomeChooser()
+            }
+        }
+
+        val btnCompleteLeave = Button(this).apply {
+            text = "Completely Leave"
+            isAllCaps = false
+            setTextColor(Color.WHITE)
+            setBackgroundResource(R.drawable.bg_chip_default)
+            textSize = 14f
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                (44 * dp).toInt()
+            )
+            setOnClickListener {
+                dialog.dismiss()
+                webView.evaluateJavascript(
+                    "document.querySelectorAll('audio,video').forEach(function(m){ m.pause(); });",
+                    null
+                )
+                try {
+                    startService(Intent(this@BrowserActivity, PlaybackService::class.java).apply {
+                        action = PlaybackService.ACTION_STOP
+                    })
+                } catch (_: Exception) {}
+                closeTab(activeTabIndex)
+                showHomeChooser()
+            }
+        }
+
+        root.addView(btnPlayWithHome)
+        root.addView(btnCompleteLeave)
+        dialog.show()
+    }
+
     private fun showHomeChooser() {
+        if (tabs.isNotEmpty() && activeTab.url.isNotBlank()) {
+            captureTabPreview(activeTab)
+        }
+        tabSwitcherOverlay.visibility = View.GONE
         toolbar.visibility = View.GONE
         homeChooserContainer.visibility = View.VISIBLE
+        val browserTabCount = tabs.count { it.modeHomeUrl == null && it.url.isNotBlank() }
+        if (browserTabCount > 0) {
+            btnHomeOpenTabs.text = "Open Tabs ($browserTabCount)"
+            btnHomeOpenTabs.visibility = View.VISIBLE
+        } else {
+            btnHomeOpenTabs.visibility = View.GONE
+        }
+    }
+
+    private fun openFromHome(url: String, showToolbar: Boolean, modeHomeUrl: String? = null) {
+        if (modeHomeUrl != null) {
+            val existingIdx = tabs.indexOfFirst { it.modeHomeUrl == modeHomeUrl }
+            if (existingIdx != -1) {
+                switchToTab(existingIdx)
+                return
+            }
+        }
+        if (activeTab.url.isNotBlank() || activeTab.modeHomeUrl != null) {
+            val newTab = createTab(isPrivate = false)
+            tabs.add(newTab)
+            webContainer.addView(
+                newTab.webView,
+                FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.MATCH_PARENT
+                )
+            )
+            switchToTab(tabs.lastIndex)
+        }
+        openDestination(url, showToolbar, modeHomeUrl)
     }
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -294,6 +495,8 @@ class BrowserActivity : AppCompatActivity() {
             setSupportZoom(true)
             builtInZoomControls = true
             displayZoomControls = false
+            javaScriptCanOpenWindowsAutomatically = false
+            setSupportMultipleWindows(false)
         }
         CookieManager.getInstance().apply {
             setAcceptCookie(!isPrivate)
@@ -301,13 +504,17 @@ class BrowserActivity : AppCompatActivity() {
         }
         wv.addJavascriptInterface(MediaBridge(), "MeloxMedia")
 
+        wv.setDownloadListener { url, userAgent, contentDisposition, mimeType, _ ->
+            enqueueDownload(url, userAgent, contentDisposition, mimeType)
+        }
+
         wv.webViewClient = object : WebViewClient() {
             override fun shouldInterceptRequest(
                 view: WebView?,
                 request: WebResourceRequest?
             ): WebResourceResponse? {
                 if (ShieldsBlocker.shouldBlock(request?.url)) {
-                    return ShieldsBlocker.emptyResponse()
+                    return ShieldsBlocker.emptyResponse(request?.url)
                 }
                 return super.shouldInterceptRequest(view, request)
             }
@@ -317,6 +524,21 @@ class BrowserActivity : AppCompatActivity() {
                 request: WebResourceRequest?
             ): Boolean {
                 val raw = request?.url?.toString() ?: return false
+                if (!raw.startsWith("http://") && !raw.startsWith("https://")) {
+                    if (raw.startsWith("intent://")) {
+                        try {
+                            val parsed = Intent.parseUri(raw, Intent.URI_INTENT_SCHEME)
+                            val fallback = parsed.getStringExtra("browser_fallback_url")
+                            if (!fallback.isNullOrBlank()) {
+                                view?.loadUrl(fallback)
+                            }
+                        } catch (_: Exception) {}
+                    }
+                    return true
+                }
+                if (ShieldsBlocker.shouldBlock(request?.url)) {
+                    return true
+                }
                 if (tab.isPrivate && isLoginUrl(raw)) {
                     Toast.makeText(
                         this@BrowserActivity,
@@ -355,10 +577,32 @@ class BrowserActivity : AppCompatActivity() {
                     injectBackgroundAndAdBlockScripts()
                     injectMediaSessionObserver()
                 }
+                if (!tab.isPrivate) {
+                    CookieManager.getInstance().flush()
+                    if (tab.modeHomeUrl == null &&
+                        !url.isNullOrBlank() &&
+                        url != "https://melox.local/" &&
+                        url.startsWith("http") &&
+                        !url.contains("youtube.com")
+                    ) {
+                        recordHistory(tab.title.ifBlank { url }, url)
+                    }
+                }
+                view?.postDelayed({ captureTabPreview(tab) }, 350L)
             }
         }
 
         wv.webChromeClient = object : WebChromeClient() {
+            override fun onJsBeforeUnload(
+                view: WebView?,
+                url: String?,
+                message: String?,
+                result: JsResult?
+            ): Boolean {
+                result?.confirm()
+                return true
+            }
+
             override fun onProgressChanged(view: WebView?, newProgress: Int) {
                 if (tab != activeTab) return
                 if (newProgress in 1..99) {
@@ -382,20 +626,43 @@ class BrowserActivity : AppCompatActivity() {
                 }
                 customView = view
                 customViewCallback = callback
-                var videoScale = 1.0f
+                var videoScale = 1.00f
+                val dp = resources.displayMetrics.density
+                val zoomBadge = TextView(this@BrowserActivity).apply {
+                    text = "1.00x"
+                    setTextColor(Color.WHITE)
+                    textSize = 13f
+                    setTypeface(typeface, android.graphics.Typeface.BOLD)
+                    setPadding((14 * dp).toInt(), (6 * dp).toInt(), (14 * dp).toInt(), (6 * dp).toInt())
+                    setBackgroundResource(R.drawable.bg_url_pill)
+                    visibility = View.GONE
+                }
+                val hideBadgeRunnable = Runnable { zoomBadge.visibility = View.GONE }
+
                 val container = object : FrameLayout(this@BrowserActivity) {
                     private val scaleDetector = ScaleGestureDetector(
                         context,
                         object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
                             override fun onScale(detector: ScaleGestureDetector): Boolean {
-                                videoScale = (videoScale * detector.scaleFactor).coerceIn(1.0f, 1.8f)
-                                val fit = if (videoScale > 1.05f) "cover" else "contain"
-                                val tf = if (videoScale > 1.05f) "scale($videoScale)" else ""
+                                videoScale = (videoScale * detector.scaleFactor).coerceIn(1.00f, 2.00f)
+                                val scaleStr = String.format(java.util.Locale.US, "%.2f", videoScale)
+                                zoomBadge.removeCallbacks(hideBadgeRunnable)
+                                zoomBadge.text = "${scaleStr}x"
+                                zoomBadge.visibility = View.VISIBLE
+                                val css = if (videoScale > 1.005f) {
+                                    "video, video.html5-main-video, #movie_player video { transform: scale($scaleStr) !important; transform-origin: center center !important; }"
+                                } else {
+                                    ""
+                                }
                                 webView.evaluateJavascript(
-                                    "document.querySelectorAll('video').forEach(function(v){ v.style.objectFit='$fit'; v.style.transform='$tf'; v.style.transformOrigin='center center'; });",
+                                    "(function(){ var s=document.getElementById('__melox_video_zoom'); if(!s){ s=document.createElement('style'); s.id='__melox_video_zoom'; document.head.appendChild(s); } s.textContent='$css'; })();",
                                     null
                                 )
                                 return true
+                            }
+
+                            override fun onScaleEnd(detector: ScaleGestureDetector) {
+                                zoomBadge.postDelayed(hideBadgeRunnable, 900L)
                             }
                         }
                     )
@@ -415,6 +682,16 @@ class BrowserActivity : AppCompatActivity() {
                             ViewGroup.LayoutParams.MATCH_PARENT,
                             ViewGroup.LayoutParams.MATCH_PARENT
                         )
+                    )
+                    addView(
+                        zoomBadge,
+                        FrameLayout.LayoutParams(
+                            ViewGroup.LayoutParams.WRAP_CONTENT,
+                            ViewGroup.LayoutParams.WRAP_CONTENT,
+                            Gravity.TOP or Gravity.CENTER_HORIZONTAL
+                        ).apply {
+                            topMargin = (20 * dp).toInt()
+                        }
                     )
                 }
                 fullscreenContainer = container
@@ -445,6 +722,426 @@ class BrowserActivity : AppCompatActivity() {
         return tab
     }
 
+    private fun enqueueDownload(
+        url: String?,
+        userAgent: String?,
+        contentDisposition: String?,
+        mimeType: String?
+    ) {
+        if (url.isNullOrBlank()) return
+        if (!url.startsWith("http://") && !url.startsWith("https://")) {
+            Toast.makeText(this, "Unsupported download URL", Toast.LENGTH_SHORT).show()
+            return
+        }
+        try {
+            val fileName = URLUtil.guessFileName(url, contentDisposition, mimeType)
+            val request = DownloadManager.Request(Uri.parse(url)).apply {
+                if (!mimeType.isNullOrBlank()) setMimeType(mimeType)
+                val cookies = CookieManager.getInstance().getCookie(url)
+                if (!cookies.isNullOrBlank()) addRequestHeader("Cookie", cookies)
+                if (!userAgent.isNullOrBlank()) addRequestHeader("User-Agent", userAgent)
+                setTitle(fileName)
+                setDescription("Downloading via Melox Player")
+                setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
+                setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, fileName)
+            }
+            val dm = getSystemService(DOWNLOAD_SERVICE) as DownloadManager
+            dm.enqueue(request)
+            recordDownload(fileName, url)
+            Toast.makeText(this, "Downloading $fileName...", Toast.LENGTH_SHORT).show()
+        } catch (e: Exception) {
+            Toast.makeText(this, "Download failed: ${e.message ?: "Error"}", Toast.LENGTH_LONG).show()
+        }
+    }
+
+    private fun recordJsonEntry(prefsName: String, title: String, url: String, maxItems: Int = 50) {
+        val prefs = getSharedPreferences(prefsName, MODE_PRIVATE)
+        val raw = prefs.getString("items", "[]") ?: "[]"
+        val arr = try { JSONArray(raw) } catch (_: Exception) { JSONArray() }
+        val updated = JSONArray()
+        updated.put(JSONObject().apply {
+            put("title", title)
+            put("url", url)
+        })
+        for (i in 0 until arr.length()) {
+            if (updated.length() >= maxItems) break
+            val obj = arr.optJSONObject(i) ?: continue
+            if (obj.optString("url") != url) {
+                updated.put(obj)
+            }
+        }
+        prefs.edit().putString("items", updated.toString()).apply()
+    }
+
+    private fun recordDownload(fileName: String, url: String) {
+        recordJsonEntry("melox_downloads", fileName, url, 40)
+    }
+
+    private fun recordHistory(title: String, url: String) {
+        recordJsonEntry("melox_history", title, url, 60)
+    }
+
+    private fun showSavedListDialog(titleText: String, prefsName: String, emptyMsg: String, allowOpenDownloads: Boolean = false) {
+        val prefs = getSharedPreferences(prefsName, MODE_PRIVATE)
+        val raw = prefs.getString("items", "[]") ?: "[]"
+        val arr = try { JSONArray(raw) } catch (_: Exception) { JSONArray() }
+
+        val dp = resources.displayMetrics.density
+        val pad = (18 * dp).toInt()
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(pad, pad, pad, pad)
+            setBackgroundResource(R.drawable.bg_donation_dialog)
+        }
+        val hdr = TextView(this).apply {
+            text = titleText
+            setTextColor(Color.WHITE)
+            textSize = 17f
+            setTypeface(typeface, android.graphics.Typeface.BOLD)
+        }
+        root.addView(hdr)
+
+        val scroll = ScrollView(this).apply {
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = (12 * dp).toInt() }
+        }
+        val list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        scroll.addView(list)
+        root.addView(scroll)
+
+        val dialog = AlertDialog.Builder(this).setView(root).create()
+        dialog.window?.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+
+        if (arr.length() == 0) {
+            list.addView(TextView(this).apply {
+                text = emptyMsg
+                setTextColor(Color.parseColor("#71717A"))
+                textSize = 13f
+                setPadding(0, (8 * dp).toInt(), 0, (12 * dp).toInt())
+            })
+        } else {
+            val count = minOf(arr.length(), 20)
+            for (i in 0 until count) {
+                val obj = arr.optJSONObject(i) ?: continue
+                val t = obj.optString("title", "Page")
+                val u = obj.optString("url", "")
+                val row = LinearLayout(this).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                    setBackgroundResource(R.drawable.bg_chip_default)
+                    setPadding((12 * dp).toInt(), (10 * dp).toInt(), (8 * dp).toInt(), (10 * dp).toInt())
+                    layoutParams = LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT
+                    ).apply { bottomMargin = (8 * dp).toInt() }
+                    setOnClickListener {
+                        dialog.dismiss()
+                        if (u.isNotBlank()) webView.loadUrl(u)
+                    }
+                }
+                val textCol = LinearLayout(this).apply {
+                    orientation = LinearLayout.VERTICAL
+                    layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                }
+                textCol.addView(TextView(this).apply {
+                    text = t
+                    setTextColor(Color.WHITE)
+                    textSize = 13f
+                    maxLines = 1
+                    setTypeface(typeface, android.graphics.Typeface.BOLD)
+                })
+                textCol.addView(TextView(this).apply {
+                    text = u
+                    setTextColor(Color.parseColor("#71717A"))
+                    textSize = 11f
+                    maxLines = 1
+                })
+                val delBtn = TextView(this).apply {
+                    text = "✕"
+                    setTextColor(Color.parseColor("#EF4444"))
+                    textSize = 16f
+                    setTypeface(typeface, android.graphics.Typeface.BOLD)
+                    setPadding((10 * dp).toInt(), (4 * dp).toInt(), (6 * dp).toInt(), (4 * dp).toInt())
+                    setOnClickListener {
+                        val updated = JSONArray()
+                        for (j in 0 until arr.length()) {
+                            if (j != i) updated.put(arr.get(j))
+                        }
+                        prefs.edit().putString("items", updated.toString()).apply()
+                        dialog.dismiss()
+                        showSavedListDialog(titleText, prefsName, emptyMsg, allowOpenDownloads)
+                    }
+                }
+                row.addView(textCol)
+                row.addView(delBtn)
+                list.addView(row)
+            }
+        }
+
+        val btnRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = (8 * dp).toInt() }
+        }
+        if (allowOpenDownloads) {
+            btnRow.addView(Button(this).apply {
+                text = "System Downloads"
+                isAllCaps = false
+                setTextColor(Color.parseColor("#09090B"))
+                setBackgroundResource(R.drawable.bg_chip_selected)
+                textSize = 12.5f
+                layoutParams = LinearLayout.LayoutParams(0, (40 * dp).toInt(), 1f).apply {
+                    marginEnd = (8 * dp).toInt()
+                }
+                setOnClickListener {
+                    dialog.dismiss()
+                    try {
+                        startActivity(Intent(DownloadManager.ACTION_VIEW_DOWNLOADS))
+                    } catch (_: Exception) {}
+                }
+            })
+        } else if (arr.length() > 0) {
+            btnRow.addView(Button(this).apply {
+                text = "Delete All"
+                isAllCaps = false
+                setTextColor(Color.parseColor("#EF4444"))
+                setBackgroundResource(R.drawable.bg_chip_default)
+                textSize = 12.5f
+                layoutParams = LinearLayout.LayoutParams(0, (40 * dp).toInt(), 1f).apply {
+                    marginEnd = (8 * dp).toInt()
+                }
+                setOnClickListener {
+                    prefs.edit().remove("items").apply()
+                    dialog.dismiss()
+                    Toast.makeText(this@BrowserActivity, "Cleared", Toast.LENGTH_SHORT).show()
+                }
+            })
+        }
+        btnRow.addView(Button(this).apply {
+            text = "Close"
+            isAllCaps = false
+            setTextColor(Color.WHITE)
+            setBackgroundResource(R.drawable.bg_chip_default)
+            textSize = 12.5f
+            layoutParams = LinearLayout.LayoutParams(0, (40 * dp).toInt(), 1f)
+            setOnClickListener { dialog.dismiss() }
+        })
+        root.addView(btnRow)
+        dialog.show()
+    }
+
+    private fun showFindInPageDialog() {
+        val dp = resources.displayMetrics.density
+        val pad = (18 * dp).toInt()
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(pad, pad, pad, pad)
+            setBackgroundResource(R.drawable.bg_donation_dialog)
+        }
+        root.addView(TextView(this).apply {
+            text = "Find in Page"
+            setTextColor(Color.WHITE)
+            textSize = 16f
+            setTypeface(typeface, android.graphics.Typeface.BOLD)
+        })
+        val input = EditText(this).apply {
+            hint = "Enter text to find..."
+            setTextColor(Color.WHITE)
+            setHintTextColor(Color.parseColor("#71717A"))
+            setBackgroundResource(R.drawable.bg_url_pill)
+            setPadding((14 * dp).toInt(), (10 * dp).toInt(), (14 * dp).toInt(), (10 * dp).toInt())
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = (12 * dp).toInt() }
+        }
+        root.addView(input)
+
+        val dialog = AlertDialog.Builder(this).setView(root).create()
+        dialog.window?.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = (12 * dp).toInt() }
+        }
+        row.addView(Button(this).apply {
+            text = "Find"
+            isAllCaps = false
+            setTextColor(Color.parseColor("#09090B"))
+            setBackgroundResource(R.drawable.bg_chip_selected)
+            layoutParams = LinearLayout.LayoutParams(0, (40 * dp).toInt(), 1f).apply { marginEnd = (6 * dp).toInt() }
+            setOnClickListener {
+                val q = input.text.toString().trim()
+                if (q.isNotEmpty()) webView.findAllAsync(q)
+            }
+        })
+        row.addView(Button(this).apply {
+            text = "Next"
+            isAllCaps = false
+            setTextColor(Color.WHITE)
+            setBackgroundResource(R.drawable.bg_chip_default)
+            layoutParams = LinearLayout.LayoutParams(0, (40 * dp).toInt(), 1f).apply { marginEnd = (6 * dp).toInt() }
+            setOnClickListener { webView.findNext(true) }
+        })
+        row.addView(Button(this).apply {
+            text = "Clear"
+            isAllCaps = false
+            setTextColor(Color.WHITE)
+            setBackgroundResource(R.drawable.bg_chip_default)
+            layoutParams = LinearLayout.LayoutParams(0, (40 * dp).toInt(), 1f)
+            setOnClickListener {
+                webView.clearMatches()
+                dialog.dismiss()
+            }
+        })
+        root.addView(row)
+        dialog.show()
+    }
+
+    private fun showBrowserMenu() {
+        val dp = resources.displayMetrics.density
+        val pad = (12 * dp).toInt()
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(pad, pad, pad, pad)
+            setBackgroundResource(R.drawable.bg_donation_dialog)
+        }
+        val dialog = AlertDialog.Builder(this).setView(root).create()
+        dialog.window?.apply {
+            setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+            setGravity(Gravity.BOTTOM or Gravity.END)
+            attributes = attributes.apply {
+                width = (280 * dp).toInt()
+                x = (10 * dp).toInt()
+                y = (62 * dp).toInt()
+            }
+        }
+
+        // Top Chrome-style quick-action icon row: Back | Forward | Reload | Bookmark | Share
+        val topRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setBackgroundResource(R.drawable.bg_chip_default)
+            setPadding((4 * dp).toInt(), (4 * dp).toInt(), (4 * dp).toInt(), (4 * dp).toInt())
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = (8 * dp).toInt() }
+        }
+
+        fun addQuickIcon(symbol: String, enabled: Boolean = true, onClick: () -> Unit) {
+            val tv = TextView(this).apply {
+                text = symbol
+                gravity = Gravity.CENTER
+                setTextColor(if (enabled) Color.WHITE else Color.parseColor("#52525B"))
+                textSize = 18.5f
+                setPadding(0, (8 * dp).toInt(), 0, (8 * dp).toInt())
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                isClickable = enabled
+                if (enabled) {
+                    setOnClickListener {
+                        dialog.dismiss()
+                        onClick()
+                    }
+                }
+            }
+            topRow.addView(tv)
+        }
+
+        addQuickIcon("←", webView.canGoBack()) { webView.goBack() }
+        addQuickIcon("→", webView.canGoForward()) { webView.goForward() }
+        addQuickIcon("↻") { webView.reload() }
+        addQuickIcon("★") {
+            val u = webView.url
+            if (!u.isNullOrBlank() && u.startsWith("http")) {
+                recordJsonEntry("melox_bookmarks", activeTab.title.ifBlank { u }, u, 50)
+                Toast.makeText(this, "Bookmarked!", Toast.LENGTH_SHORT).show()
+            } else {
+                Toast.makeText(this, "Open a webpage first", Toast.LENGTH_SHORT).show()
+            }
+        }
+        addQuickIcon("↗") {
+            val u = webView.url
+            if (!u.isNullOrBlank() && u.startsWith("http")) {
+                val share = Intent(Intent.ACTION_SEND).apply {
+                    type = "text/plain"
+                    putExtra(Intent.EXTRA_TEXT, u)
+                }
+                startActivity(Intent.createChooser(share, "Share link"))
+            }
+        }
+        root.addView(topRow)
+
+        fun addMenuItem(label: String, colorHex: String = "#F4F4F5", onClick: () -> Unit) {
+            val tv = TextView(this).apply {
+                text = label
+                setTextColor(Color.parseColor(colorHex))
+                textSize = 15.5f
+                setPadding((12 * dp).toInt(), (10 * dp).toInt(), (12 * dp).toInt(), (10 * dp).toInt())
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                )
+                setOnClickListener {
+                    dialog.dismiss()
+                    onClick()
+                }
+            }
+            root.addView(tv)
+        }
+
+        addMenuItem("+   New Tab") { openNewTab(isPrivate = false) }
+        addMenuItem("🕶   New Private Tab", "#E9D5FF") { openNewTab(isPrivate = true) }
+        addMenuItem("⬇   Downloads") {
+            showSavedListDialog("Downloads", "melox_downloads", "No downloads yet.", allowOpenDownloads = true)
+        }
+        addMenuItem("📑   Bookmarks") {
+            showSavedListDialog("Bookmarks", "melox_bookmarks", "No bookmarks yet.")
+        }
+        addMenuItem("🕘   History") {
+            showSavedListDialog("History", "melox_history", "No history yet.")
+        }
+        addMenuItem("🔍   Find in Page") {
+            showFindInPageDialog()
+        }
+        val deskLabel = if (activeTab.isDesktopMode) "✓   Desktop Site (On)" else "🖥   Desktop Site"
+        addMenuItem(deskLabel, if (activeTab.isDesktopMode) "#34D399" else "#F4F4F5") {
+            activeTab.isDesktopMode = !activeTab.isDesktopMode
+            webView.settings.apply {
+                userAgentString = if (activeTab.isDesktopMode) {
+                    "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
+                } else {
+                    WebSettings.getDefaultUserAgent(this@BrowserActivity).replace("; wv", "")
+                }
+                useWideViewPort = true
+                loadWithOverviewMode = true
+            }
+            webView.setInitialScale(0)
+            val curUrl = webView.url ?: ""
+            if (activeTab.isDesktopMode && (curUrl.startsWith("https://m.") || curUrl.startsWith("http://m."))) {
+                webView.loadUrl(curUrl.replace("://m.", "://www."))
+            } else {
+                webView.reload()
+            }
+        }
+        addMenuItem("🧹   Clear Cache") {
+            webView.clearCache(true)
+            Toast.makeText(this, "Cache cleared", Toast.LENGTH_SHORT).show()
+        }
+        addMenuItem("🏠   Home Screen") {
+            showHomeChooser()
+        }
+
+        dialog.show()
+    }
+
     private fun isLoginUrl(url: String): Boolean {
         val lower = url.lowercase()
         return lower.contains("accounts.google.") ||
@@ -455,7 +1152,8 @@ class BrowserActivity : AppCompatActivity() {
     }
 
     private fun updateTabBadge() {
-        btnTabs.text = tabs.size.toString()
+        val browserCount = tabs.count { it.modeHomeUrl == null }.coerceAtLeast(1)
+        btnTabs.text = browserCount.toString()
         if (tabs.isNotEmpty() && activeTab.isPrivate) {
             btnTabs.setBackgroundResource(R.drawable.bg_tab_count_private)
             btnTabs.setTextColor(Color.parseColor("#E9D5FF"))
@@ -526,163 +1224,137 @@ class BrowserActivity : AppCompatActivity() {
         }
     }
 
-    private fun showTabsDialog() {
+    private fun showTabSwitcher() {
+        if (tabs.isNotEmpty() && activeTab.url.isNotBlank()) {
+            captureTabPreview(activeTab)
+        }
+        val browserTabs = tabs.mapIndexedNotNull { idx, t ->
+            if (t.modeHomeUrl == null) idx to t else null
+        }
+        tvTabSwitcherTitle.text = "Tabs (${browserTabs.size})"
+        tabGridContainer.removeAllViews()
+
         val dp = resources.displayMetrics.density
-        val pad = (18 * dp).toInt()
-        val root = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(pad, pad, pad, pad)
-            setBackgroundResource(R.drawable.bg_donation_dialog)
-        }
+        val gap = (8 * dp).toInt()
+        val cardRadius = (14 * dp)
 
-        val header = TextView(this).apply {
-            text = "Open Tabs (${tabs.size})"
-            setTextColor(Color.WHITE)
-            textSize = 17f
-            setTypeface(typeface, android.graphics.Typeface.BOLD)
-        }
-        root.addView(header)
-
-        val listScroll = ScrollView(this).apply {
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply {
-                topMargin = (12 * dp).toInt()
+        var rowLayout: LinearLayout? = null
+        browserTabs.forEachIndexed { gridPos, pair ->
+            val idx = pair.first
+            val tab = pair.second
+            if (gridPos % 2 == 0) {
+                rowLayout = LinearLayout(this).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    layoutParams = LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT
+                    ).apply {
+                        bottomMargin = gap
+                    }
+                }
+                tabGridContainer.addView(rowLayout)
             }
-        }
-        val listLayout = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-        }
-        listScroll.addView(listLayout)
-        root.addView(listScroll)
 
-        val dialog = AlertDialog.Builder(this)
-            .setView(root)
-            .create()
-        dialog.window?.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+            val isActive = idx == activeTabIndex
+            val card = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                clipToOutline = true
+                outlineProvider = object : android.view.ViewOutlineProvider() {
+                    override fun getOutline(view: View, outline: android.graphics.Outline) {
+                        outline.setRoundRect(0, 0, view.width, view.height, cardRadius)
+                    }
+                }
+                setBackgroundResource(
+                    when {
+                        tab.isPrivate -> R.drawable.bg_tab_count_private
+                        isActive -> R.drawable.bg_chooser_card
+                        else -> R.drawable.bg_chip_default
+                    }
+                )
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                    if (gridPos % 2 == 0) marginEnd = gap / 2 else marginStart = gap / 2
+                }
+                setOnClickListener {
+                    tabSwitcherOverlay.visibility = View.GONE
+                    switchToTab(idx)
+                }
+            }
 
-        tabs.forEachIndexed { idx, tab ->
-            val row = LinearLayout(this).apply {
+            val headerBar = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
-                setPadding((12 * dp).toInt(), (10 * dp).toInt(), (10 * dp).toInt(), (10 * dp).toInt())
-                setBackgroundResource(
-                    if (idx == activeTabIndex) R.drawable.bg_chooser_card else R.drawable.bg_chip_default
+                setBackgroundColor(
+                    if (tab.isPrivate) Color.parseColor("#2A183D") else Color.parseColor("#181820")
                 )
-                layoutParams = LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT,
-                    ViewGroup.LayoutParams.WRAP_CONTENT
-                ).apply {
-                    bottomMargin = (8 * dp).toInt()
-                }
-                setOnClickListener {
-                    switchToTab(idx)
-                    dialog.dismiss()
-                }
+                setPadding((10 * dp).toInt(), (6 * dp).toInt(), (6 * dp).toInt(), (6 * dp).toInt())
             }
 
-            val titleCol = LinearLayout(this).apply {
-                orientation = LinearLayout.VERTICAL
-                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-            }
-            val titleLabel = TextView(this).apply {
-                val prefix = if (tab.isPrivate) "🕶 Private · " else ""
+            val titleTv = TextView(this).apply {
+                val prefix = if (tab.isPrivate) "🕶 " else ""
                 text = prefix + tab.title.ifBlank { if (tab.isPrivate) "Private Tab" else "New Tab" }
                 setTextColor(if (tab.isPrivate) Color.parseColor("#E9D5FF") else Color.WHITE)
-                textSize = 13.5f
+                textSize = 12f
                 maxLines = 1
+                ellipsize = android.text.TextUtils.TruncateAt.END
                 setTypeface(typeface, android.graphics.Typeface.BOLD)
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
             }
-            val urlLabel = TextView(this).apply {
-                text = if (tab.url.isBlank() || tab.url == "https://melox.local/") {
-                    if (tab.isPrivate) "No cookies · Login disabled" else "Melox Search"
-                } else {
-                    tab.url
-                }
-                setTextColor(Color.parseColor("#71717A"))
-                textSize = 11f
-                maxLines = 1
-            }
-            titleCol.addView(titleLabel)
-            titleCol.addView(urlLabel)
 
-            val closeBtn = TextView(this).apply {
+            val closeTv = TextView(this).apply {
                 text = "✕"
-                setTextColor(Color.parseColor("#A1A1AA"))
-                textSize = 15f
-                setPadding((12 * dp).toInt(), (6 * dp).toInt(), (8 * dp).toInt(), (6 * dp).toInt())
+                setTextColor(Color.parseColor("#E4E4E7"))
+                textSize = 18f
+                setTypeface(typeface, android.graphics.Typeface.BOLD)
+                setPadding((12 * dp).toInt(), (4 * dp).toInt(), (8 * dp).toInt(), (4 * dp).toInt())
                 setOnClickListener {
-                    dialog.dismiss()
                     closeTab(idx)
+                    if (homeChooserContainer.visibility != View.VISIBLE) {
+                        showTabSwitcher()
+                    } else {
+                        tabSwitcherOverlay.visibility = View.GONE
+                    }
                 }
             }
 
-            row.addView(titleCol)
-            row.addView(closeBtn)
-            listLayout.addView(row)
+            headerBar.addView(titleTv)
+            headerBar.addView(closeTv)
+            card.addView(headerBar)
+
+            val previewImg = ImageView(this).apply {
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    (175 * dp).toInt()
+                )
+                scaleType = ImageView.ScaleType.CENTER_CROP
+                setBackgroundColor(Color.parseColor("#0D0D12"))
+                if (tab.preview != null) {
+                    setImageBitmap(tab.preview)
+                } else {
+                    scaleType = ImageView.ScaleType.CENTER
+                    setImageResource(
+                        when {
+                            tab.url.contains("music.youtube.com") -> R.drawable.ic_yt_music
+                            tab.url.contains("youtube.com") -> R.drawable.ic_youtube
+                            else -> R.mipmap.ic_launcher
+                        }
+                    )
+                }
+            }
+            card.addView(previewImg)
+
+            rowLayout?.addView(card)
         }
 
-        val actionsRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply {
-                topMargin = (8 * dp).toInt()
+        if (browserTabs.size % 2 == 1) {
+            val spacer = View(this).apply {
+                layoutParams = LinearLayout.LayoutParams(0, 1, 1f).apply {
+                    marginStart = gap / 2
+                }
             }
+            rowLayout?.addView(spacer)
         }
 
-        val btnAddNormal = Button(this).apply {
-            text = "+ New Tab"
-            isAllCaps = false
-            setTextColor(Color.parseColor("#09090B"))
-            setBackgroundResource(R.drawable.bg_chip_selected)
-            textSize = 12.5f
-            layoutParams = LinearLayout.LayoutParams(0, (40 * dp).toInt(), 1f).apply {
-                marginEnd = (6 * dp).toInt()
-            }
-            setOnClickListener {
-                dialog.dismiss()
-                openNewTab(isPrivate = false)
-            }
-        }
-
-        val btnAddPrivate = Button(this).apply {
-            text = "🕶 Private Tab"
-            isAllCaps = false
-            setTextColor(Color.parseColor("#E9D5FF"))
-            setBackgroundResource(R.drawable.bg_tab_count_private)
-            textSize = 12.5f
-            layoutParams = LinearLayout.LayoutParams(0, (40 * dp).toInt(), 1f).apply {
-                marginEnd = (6 * dp).toInt()
-            }
-            setOnClickListener {
-                dialog.dismiss()
-                openNewTab(isPrivate = true)
-            }
-        }
-
-        val btnGoHome = Button(this).apply {
-            text = "Home"
-            isAllCaps = false
-            setTextColor(Color.WHITE)
-            setBackgroundResource(R.drawable.bg_chip_default)
-            textSize = 12.5f
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, (40 * dp).toInt())
-            setPadding((14 * dp).toInt(), 0, (14 * dp).toInt(), 0)
-            setOnClickListener {
-                dialog.dismiss()
-                showHomeChooser()
-            }
-        }
-
-        actionsRow.addView(btnAddNormal)
-        actionsRow.addView(btnAddPrivate)
-        actionsRow.addView(btnGoHome)
-        root.addView(actionsRow)
-
-        dialog.show()
+        tabSwitcherOverlay.visibility = View.VISIBLE
     }
 
     private fun openDestination(url: String, showToolbar: Boolean, modeHomeUrl: String? = null) {
@@ -700,14 +1372,50 @@ class BrowserActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
-        webView.onResume()
-        webView.resumeTimers()
+        tabs.forEach {
+            it.webView.onResume()
+            it.webView.resumeTimers()
+            it.webView.evaluateJavascript("window.__meloxInBackground = false;", null)
+        }
     }
 
     override fun onPause() {
         super.onPause()
-        // Keep WebView timers and media playback alive when minimized or screen-locked.
-        webView.resumeTimers()
+        keepMediaAliveInBackground()
+    }
+
+    override fun onStop() {
+        super.onStop()
+        keepMediaAliveInBackground()
+    }
+
+    private fun keepMediaAliveInBackground() {
+        tabs.forEach { tab ->
+            tab.webView.onResume()
+            tab.webView.resumeTimers()
+            if (tab.modeHomeUrl == YOUTUBE_URL || tab.modeHomeUrl == HOME_URL || tab.url.contains("youtube.com")) {
+                val resumeJs = """
+                    (function(){
+                      window.__meloxInBackground = true;
+                      var m = document.querySelector('video, audio');
+                      if (m && !m.paused && !m.ended) { window.__meloxWasPlaying = true; }
+                      setTimeout(function(){
+                        var v = document.querySelector('video, audio');
+                        if (window.__meloxInBackground && window.__meloxWasPlaying && !window.__meloxUserPaused && v && v.paused && !v.ended) {
+                          v.play().catch(function(){});
+                        }
+                      }, 350);
+                      setTimeout(function(){
+                        var v = document.querySelector('video, audio');
+                        if (window.__meloxInBackground && window.__meloxWasPlaying && !window.__meloxUserPaused && v && v.paused && !v.ended) {
+                          v.play().catch(function(){});
+                        }
+                      }, 900);
+                    })();
+                """.trimIndent()
+                tab.webView.evaluateJavascript(resumeJs, null)
+            }
+        }
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -788,6 +1496,56 @@ class BrowserActivity : AppCompatActivity() {
                   font-size: 13px;
                   font-weight: 700;
                 }
+                .chips-wrap {
+                  width: 100%;
+                  max-width: 440px;
+                  margin-top: 22px;
+                  display: flex;
+                  flex-direction: row;
+                  gap: 14px;
+                  overflow-x: auto;
+                  padding: 10px 4px 8px;
+                  -webkit-overflow-scrolling: touch;
+                  scrollbar-width: none;
+                }
+                .chips-wrap::-webkit-scrollbar { display: none; }
+                .chip-item {
+                  flex: 0 0 auto;
+                  display: flex;
+                  flex-direction: column;
+                  align-items: center;
+                  gap: 7px;
+                  cursor: pointer;
+                  animation: floatY 3.2s ease-in-out infinite;
+                }
+                @keyframes floatY {
+                  0%, 100% { transform: translateY(0px); }
+                  50% { transform: translateY(-6px); }
+                }
+                .chip-circle {
+                  width: 58px;
+                  height: 58px;
+                  border-radius: 50%;
+                  background: #14141b;
+                  border: 1.5px solid rgba(16, 185, 129, 0.45);
+                  box-shadow: 0 6px 18px rgba(16, 185, 129, 0.14);
+                  display: flex;
+                  align-items: center;
+                  justify-content: center;
+                  font-size: 20px;
+                  font-weight: 800;
+                  background-image: linear-gradient(135deg, rgba(16,185,129,0.12), rgba(255,107,26,0.10));
+                  color: #ffffff;
+                }
+                .chip-label {
+                  max-width: 68px;
+                  font-size: 11px;
+                  color: #a1a1aa;
+                  white-space: nowrap;
+                  overflow: hidden;
+                  text-overflow: ellipsis;
+                  text-align: center;
+                }
               </style>
             </head>
             <body>
@@ -799,14 +1557,21 @@ class BrowserActivity : AppCompatActivity() {
                   <button type="submit">Go</button>
                 </div>
               </form>
+              ${if (!isPrivate) buildSearchBubblesHtml() else ""}
               <script>
-                function go(e) {
-                  e.preventDefault();
-                  var v = document.getElementById('q').value.trim();
+                function goQuery(v) {
+                  v = (v || '').trim();
                   if (!v) return;
+                  if (window.MeloxMedia && window.MeloxMedia.recordSearch) {
+                    window.MeloxMedia.recordSearch(v);
+                  }
                   if (/^https?:\/\//i.test(v)) { location.href = v; }
                   else if (v.indexOf('.') !== -1 && v.indexOf(' ') === -1) { location.href = 'https://' + v; }
                   else { location.href = 'https://www.google.com/search?q=' + encodeURIComponent(v); }
+                }
+                function go(e) {
+                  e.preventDefault();
+                  goQuery(document.getElementById('q').value);
                 }
               </script>
             </body>
@@ -816,9 +1581,69 @@ class BrowserActivity : AppCompatActivity() {
         updateTabBadge()
     }
 
+    private fun recordSearchQuery(query: String) {
+        val clean = query.trim()
+        if (clean.isEmpty() || clean == "https://melox.local/") return
+        val prefs = getSharedPreferences("melox_searches", MODE_PRIVATE)
+        val raw = prefs.getString("items", "[]") ?: "[]"
+        val arr = try { JSONArray(raw) } catch (_: Exception) { JSONArray() }
+        val list = mutableListOf<JSONObject>()
+        var found = false
+        val now = System.currentTimeMillis()
+        for (i in 0 until arr.length()) {
+            val obj = arr.optJSONObject(i) ?: continue
+            if (obj.optString("q").equals(clean, ignoreCase = true)) {
+                obj.put("count", obj.optInt("count", 1) + 1)
+                obj.put("ts", now)
+                found = true
+            }
+            list.add(obj)
+        }
+        if (!found) {
+            list.add(JSONObject().apply {
+                put("q", clean)
+                put("count", 1)
+                put("ts", now)
+            })
+        }
+        list.sortWith(compareByDescending<JSONObject> { it.optInt("count", 1) }
+            .thenByDescending { it.optLong("ts", 0L) })
+        val out = JSONArray()
+        for (item in list.take(20)) out.put(item)
+        prefs.edit().putString("items", out.toString()).apply()
+    }
+
+    private fun buildSearchBubblesHtml(): String {
+        val prefs = getSharedPreferences("melox_searches", MODE_PRIVATE)
+        val raw = prefs.getString("items", "[]") ?: "[]"
+        val arr = try { JSONArray(raw) } catch (_: Exception) { JSONArray() }
+        if (arr.length() == 0) return ""
+        val sb = StringBuilder("<div class=\"chips-wrap\">")
+        val count = minOf(arr.length(), 12)
+        for (i in 0 until count) {
+            val obj = arr.optJSONObject(i) ?: continue
+            val q = obj.optString("q", "").trim()
+            if (q.isEmpty()) continue
+            val display = q.removePrefix("https://").removePrefix("http://").removePrefix("www.")
+            val letter = display.firstOrNull()?.uppercaseChar()?.toString() ?: "S"
+            val safeJs = q.replace("\\", "\\\\").replace("'", "\\'").replace("\"", "&quot;")
+            val safeHtml = display.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+            val delay = String.format(java.util.Locale.US, "%.2fs", (i % 5) * 0.25)
+            sb.append("<div class=\"chip-item\" style=\"animation-delay:$delay\" onclick=\"goQuery('$safeJs')\">")
+            sb.append("<div class=\"chip-circle\">$letter</div>")
+            sb.append("<div class=\"chip-label\">$safeHtml</div>")
+            sb.append("</div>")
+        }
+        sb.append("</div>")
+        return sb.toString()
+    }
+
     private fun navigateToInput(input: String) {
         val trimmed = input.trim()
         if (trimmed.isEmpty()) return
+        if (!activeTab.isPrivate) {
+            recordSearchQuery(trimmed)
+        }
 
         val targetUrl = when {
             trimmed.startsWith("http://") || trimmed.startsWith("https://") -> trimmed
@@ -830,8 +1655,18 @@ class BrowserActivity : AppCompatActivity() {
 
     private fun injectBackgroundAndAdBlockScripts() {
         val shieldsOn = ShieldsBlocker.enabled
+        val desktopOn = activeTab.isDesktopMode
         val js = """
             (function() {
+              if (${if (desktopOn) "true" else "false"} && document.head) {
+                var vp = document.querySelector('meta[name="viewport"]');
+                if (!vp) {
+                  vp = document.createElement('meta');
+                  vp.name = 'viewport';
+                  document.head.appendChild(vp);
+                }
+                vp.setAttribute('content', 'width=1280');
+              }
               if (!window.__meloxVisibilitySpoofed) {
                 window.__meloxVisibilitySpoofed = true;
                 window.__meloxActionHandlers = window.__meloxActionHandlers || {};
@@ -859,11 +1694,25 @@ class BrowserActivity : AppCompatActivity() {
                   window.addEventListener(evt, blockEvt, true);
                   document.addEventListener(evt, blockEvt, true);
                 });
+                window.addEventListener('blur', blockEvt, true);
+                window.__meloxTouchHeld = false;
+                document.addEventListener('touchstart', function() { window.__meloxTouchHeld = true; }, true);
+                document.addEventListener('touchend', function() {
+                  setTimeout(function() { window.__meloxTouchHeld = false; }, 120);
+                }, true);
+                document.addEventListener('touchcancel', function() { window.__meloxTouchHeld = false; }, true);
+                document.addEventListener('ratechange', function(e) {
+                  var v = e.target;
+                  if (v && v.tagName === 'VIDEO' && window.__meloxTouchHeld && v.playbackRate === 2) {
+                    v.playbackRate = 1;
+                  }
+                }, true);
               }
 
               window.__meloxShieldsEnabled = ${if (shieldsOn) "true" else "false"};
               if (window.__meloxShieldsEnabled && !window.__meloxAdBlockHooked) {
                 window.__meloxAdBlockHooked = true;
+                window.open = function() { return null; };
                 function stripAdsFromJson(obj) {
                   if (!obj || typeof obj !== 'object') return obj;
                   delete obj.adPlacements;
@@ -877,14 +1726,22 @@ class BrowserActivity : AppCompatActivity() {
                   window.fetch = function(input, init) {
                     var url = (typeof input === 'string') ? input : (input && input.url) || '';
                     return origFetch.apply(this, arguments).then(function(res) {
-                      if (window.__meloxShieldsEnabled && url.indexOf('/youtubei/v1/player') !== -1) {
+                      if (window.__meloxShieldsEnabled && res.ok && url.indexOf('/youtubei/v1/player') !== -1) {
+                        var ct = (res.headers && res.headers.get && res.headers.get('content-type')) || '';
+                        if (ct.indexOf('json') === -1) return res;
                         var cloned = res.clone();
                         return cloned.json().then(function(data) {
+                          if (!data || (!data.adPlacements && !data.playerAds && !data.adSlots && !data.adBreakHeartbeatParams)) {
+                            return res;
+                          }
                           stripAdsFromJson(data);
+                          var cleanHeaders = new Headers(res.headers);
+                          cleanHeaders.delete('content-length');
+                          cleanHeaders.delete('content-encoding');
                           return new Response(JSON.stringify(data), {
                             status: res.status,
                             statusText: res.statusText,
-                            headers: res.headers
+                            headers: cleanHeaders
                           });
                         }).catch(function() { return res; });
                       }
@@ -896,7 +1753,7 @@ class BrowserActivity : AppCompatActivity() {
                 if (!document.getElementById(styleId) && document.head) {
                   var st = document.createElement('style');
                   st.id = styleId;
-                  st.textContent = 'ytmusic-mealbar-promo-renderer, .ytp-ad-module, .ytp-ad-overlay-container, ytd-ad-slot-renderer, ytm-reel-shelf-renderer, ytm-shorts-lockup-view-model, ytm-rich-section-renderer:has(ytm-reel-shelf-renderer), ytm-rich-section-renderer:has(ytm-shorts-lockup-view-model), ytm-pivot-bar-item-renderer:has(.pivot-shorts), ytm-pivot-bar-item-renderer:has([aria-label*="Shorts" i]), ytm-open-app-button-renderer, .open-app-button, ytm-upsell-dialog-renderer, ytmusic-nav-bar a.ytmusic-logo, ytmusic-nav-bar ytmusic-logo, ytmusic-nav-bar .left-content a[href="/"], #SIvCob, .uU7dJb, .o3j99.c93Gbe { display: none !important; } ytmusic-nav-bar, ytm-mobile-topbar-renderer { background: #09090B !important; background-color: #09090B !important; height: 46px !important; min-height: 46px !important; padding-top: 0 !important; } ytmusic-app-layout > #nav-bar-background { background: #09090B !important; }';
+                  st.textContent = 'ytmusic-mealbar-promo-renderer, .ytp-ad-module, .ytp-ad-overlay-container, ytd-ad-slot-renderer, ytm-reel-shelf-renderer, ytm-shorts-lockup-view-model, ytm-rich-section-renderer:has(ytm-reel-shelf-renderer), ytm-rich-section-renderer:has(ytm-shorts-lockup-view-model), ytm-pivot-bar-item-renderer:has(.pivot-shorts), ytm-pivot-bar-item-renderer:has([aria-label*="Shorts" i]), ytm-open-app-button-renderer, .open-app-button, ytm-upsell-dialog-renderer, ytmusic-upsell-dialog-renderer, .ytp-speedmaster-overlay, ytm-speedmaster-edu, [class*="speedmaster"], ytmusic-nav-bar a.ytmusic-logo, ytmusic-nav-bar ytmusic-logo, ytmusic-nav-bar .left-content a[href="/"], #SIvCob, .uU7dJb, .o3j99.c93Gbe, ins.adsbygoogle, [id*="google_ads"], [id*="ad-banner"], [id*="ad_banner"], [class*="ad-banner"], [class*="ad_banner"], [class*="adsbox"], [data-ad-slot], [data-ad-client], iframe[src*="ads"], iframe[src*="doubleclick"], a[href*="1xbet" i], a[href*="1xgames" i], a[href*="betway" i], a[href*="melbet" i], a[href*="parimatch" i], img[src*="1xbet" i], img[alt*="1xbet" i], div[style*="z-index: 2147483647"], div[style*="z-index:2147483647"] { display: none !important; } ytmusic-nav-bar, ytm-mobile-topbar-renderer { background: #09090B !important; background-color: #09090B !important; height: 46px !important; min-height: 46px !important; padding-top: 0 !important; } ytmusic-app-layout > #nav-bar-background { background: #09090B !important; } html, body { overflow-y: auto !important; touch-action: auto !important; } ytmusic-app, ytmusic-app-layout { pointer-events: auto !important; }';
                   document.head.appendChild(st);
                 }
                 function hideYouTubeShorts() {
@@ -911,18 +1768,73 @@ class BrowserActivity : AppCompatActivity() {
                       }
                     });
                   }
+                  if (location.hostname.indexOf('youtube.com') === -1 && location.hostname.indexOf('melox.local') === -1 && location.hostname.indexOf('google.') === -1) {
+                    document.querySelectorAll('ins.adsbygoogle, ins, a[href*="1xbet" i], a[href*="1xgames" i], a[href*="betway" i], a[href*="melbet" i], a[href*="parimatch" i], a[href*="fairplay" i], a[href*="lotus365" i], a[href*="casino" i], a[href*="teenpatti" i], a[href*="rummy" i], a[href*="aviator" i], img[src*="1xbet" i], img[alt*="1xbet" i], iframe[src*="ads"], iframe[src*="doubleclick"], iframe[src*="pop"]').forEach(function(el) {
+                      el.style.display = 'none';
+                    });
+                    document.querySelectorAll('a[href]').forEach(function(a) {
+                      var img = a.querySelector('img');
+                      if (!img) return;
+                      try {
+                        var u = new URL(a.href, location.href);
+                        if (u.hostname && u.hostname !== location.hostname && u.hostname.indexOf(location.hostname) === -1) {
+                          var r = img.getBoundingClientRect();
+                          var src = (img.src || '').toLowerCase();
+                          if (src.indexOf('.gif') !== -1 || (r.width >= 200 && r.height >= 40 && r.height <= 300)) {
+                            a.style.display = 'none';
+                          }
+                        }
+                      } catch (_) {}
+                    });
+                    document.querySelectorAll('div, section, aside').forEach(function(el) {
+                      var cs = window.getComputedStyle(el);
+                      if (cs && cs.position === 'fixed') {
+                        var r = el.getBoundingClientRect();
+                        var zi = parseInt(cs.zIndex, 10) || 0;
+                        if (zi >= 50 && r.height > 30 && r.height <= 260 && (el.querySelector('img, iframe') && el.querySelector('a'))) {
+                          el.style.display = 'none';
+                        }
+                      }
+                    });
+                  }
                   if (location.hostname.indexOf('youtube.com') === -1) return;
                   document.querySelectorAll('ytm-reel-shelf-renderer, ytm-shorts-lockup-view-model, ytm-open-app-button-renderer, .open-app-button, ytmusic-nav-bar a.ytmusic-logo, ytmusic-nav-bar ytmusic-logo, ytmusic-nav-bar .left-content a[href="/"]').forEach(function(el) {
                     el.style.display = 'none';
                   });
-                  document.querySelectorAll('ytm-mobile-topbar-renderer a, ytm-mobile-topbar-renderer button, ytm-app a, ytm-app button').forEach(function(el) {
+                  document.querySelectorAll('ytmusic-nav-bar a, ytmusic-nav-bar button, ytmusic-app a, ytmusic-app button, ytm-mobile-topbar-renderer a, ytm-mobile-topbar-renderer button, ytm-app a, ytm-app button').forEach(function(el) {
                     var t = (el.textContent || '').trim().toLowerCase();
                     var lbl = (el.getAttribute('aria-label') || '').trim().toLowerCase();
-                    if (t === 'open app' || lbl === 'open app') {
-                      var wrap = el.closest('ytm-open-app-button-renderer, .yt-spec-button-view-model') || el;
+                    if (t === 'open app' || lbl === 'open app' || t === 'get app' || lbl === 'get app') {
+                      var wrap = el.closest('ytm-open-app-button-renderer, ytmusic-button-renderer, yt-button-view-model, .yt-spec-button-view-model') || el;
                       wrap.style.display = 'none';
                     }
                   });
+                  var backdrop = document.querySelector('tp-yt-iron-overlay-backdrop.opened');
+                  var visibleDlg = Array.prototype.some.call(document.querySelectorAll('tp-yt-paper-dialog'), function(d) {
+                    if (d.querySelector('ytm-upsell-dialog-renderer, ytmusic-upsell-dialog-renderer, ytmusic-mealbar-promo-renderer')) {
+                      if (typeof d.close === 'function') { try { d.close(); } catch(_) {} }
+                      d.style.display = 'none';
+                      return false;
+                    }
+                    return d.offsetParent !== null;
+                  });
+                  if (!visibleDlg) {
+                    if (backdrop) {
+                      backdrop.style.display = 'none';
+                      backdrop.classList.remove('opened');
+                    }
+                    if (document.body && document.body.style.overflow === 'hidden') {
+                      document.body.style.overflow = '';
+                    }
+                    if (document.documentElement && document.documentElement.style.overflow === 'hidden') {
+                      document.documentElement.style.overflow = '';
+                    }
+                    var appEl = document.querySelector('ytmusic-app, ytmusic-app-layout');
+                    if (appEl) {
+                      appEl.removeAttribute('inert');
+                      appEl.removeAttribute('aria-hidden');
+                    }
+                  }
                   document.querySelectorAll('ytm-pivot-bar-item-renderer').forEach(function(tab) {
                     var txt = (tab.textContent || '').trim().toLowerCase();
                     if (txt === 'shorts' || tab.querySelector('.pivot-shorts, [aria-label*="Shorts" i]')) {
@@ -971,17 +1883,35 @@ class BrowserActivity : AppCompatActivity() {
               var lastSig = '';
               function getMeta(playingOverride) {
                 var md = (navigator.mediaSession && navigator.mediaSession.metadata) || null;
-                var titleEl = document.querySelector('ytmusic-player-bar .title');
-                var bylineEl = document.querySelector('ytmusic-player-bar .byline');
+                var titleEl = document.querySelector('ytmusic-player-bar .title, h2.slim-video-information-title, ytm-slim-video-metadata-section-renderer h2');
+                var bylineEl = document.querySelector('ytmusic-player-bar .byline, ytm-slim-owner-renderer .slim-owner-channel-name');
                 var imgEl = document.querySelector('ytmusic-player-bar img.image, ytmusic-player-bar .thumbnail img, ytmusic-player img#img');
                 var title = (md && md.title) || (titleEl && titleEl.textContent && titleEl.textContent.trim()) || document.title || 'Melox Player';
                 var artist = (md && md.artist) || (bylineEl && bylineEl.textContent && bylineEl.textContent.trim()) || location.hostname;
                 var art = '';
                 if (md && md.artwork && md.artwork.length) {
-                  art = md.artwork[md.artwork.length - 1].src || md.artwork[0].src || '';
+                  var bestW = -1;
+                  for (var i = 0; i < md.artwork.length; i++) {
+                    var item = md.artwork[i];
+                    var w = 0;
+                    if (item && item.sizes) {
+                      w = parseInt(String(item.sizes).split('x')[0], 10) || 0;
+                    }
+                    if (item && item.src && w >= bestW) {
+                      bestW = w;
+                      art = item.src;
+                    }
+                  }
                 }
                 if (!art && imgEl && imgEl.src) {
                   art = imgEl.src;
+                }
+                if (!art && location.hostname.indexOf('youtube.com') !== -1) {
+                  var vid = new URLSearchParams(location.search).get('v');
+                  if (vid) art = 'https://i.ytimg.com/vi/' + vid + '/hqdefault.jpg';
+                }
+                if (art) {
+                  art = art.replace(/=w\d+-h\d+/g, '=w544-h544').replace(/=s\d+-/g, '=s544-').replace(/\/(default|mqdefault)\.jpg/i, '/hqdefault.jpg');
                 }
                 var media = document.querySelector('video, audio');
                 var isPlaying = (typeof playingOverride === 'boolean') ? playingOverride : Boolean(media && !media.paused && !media.ended);
@@ -1000,12 +1930,22 @@ class BrowserActivity : AppCompatActivity() {
               }
               ['play', 'loadedmetadata', 'durationchange', 'seeked'].forEach(function(evt) {
                 document.addEventListener(evt, function(e) {
-                  if (e.target && (e.target.tagName === 'AUDIO' || e.target.tagName === 'VIDEO')) notify(!e.target.paused, true);
+                  if (e.target && (e.target.tagName === 'AUDIO' || e.target.tagName === 'VIDEO')) {
+                    window.__meloxWasPlaying = !e.target.paused;
+                    if (!e.target.paused) window.__meloxUserPaused = false;
+                    notify(!e.target.paused, true);
+                  }
                 }, true);
               });
               ['pause', 'ended'].forEach(function(evt) {
                 document.addEventListener(evt, function(e) {
-                  if (e.target && (e.target.tagName === 'AUDIO' || e.target.tagName === 'VIDEO')) notify(false, true);
+                  if (e.target && (e.target.tagName === 'AUDIO' || e.target.tagName === 'VIDEO')) {
+                    if (!window.__meloxInBackground) {
+                      window.__meloxUserPaused = true;
+                      window.__meloxWasPlaying = false;
+                    }
+                    notify(false, true);
+                  }
                 }, true);
               });
               setInterval(function() {
