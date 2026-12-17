@@ -5,12 +5,12 @@
 <h1 align="center">Melox Player</h1>
 
 <p align="center">
-  Ad-free YouTube Music, YouTube (no Shorts), &amp; private multi-tab browsing in a lightweight <strong>0.83 MB</strong> native Kotlin APK.
+  Ad-free YouTube Music, YouTube (no Shorts + floating mini-player), &amp; private multi-tab browsing in a lightweight <strong>0.85 MB</strong> native Kotlin APK.
 </p>
 
 <p align="center">
   <a href="https://melox-gules.vercel.app/">Website</a> &bull;
-  <a href="https://github.com/sudo-yuvi/MELOX/releases/latest/download/MELOX.apk">Download APK (v0.3.6)</a> &bull;
+  <a href="https://github.com/sudo-yuvi/MELOX/releases/latest/download/MELOX.apk">Download APK (v0.3.7)</a> &bull;
   <a href="https://github.com/sudo-yuvi/MELOX/releases">Releases</a>
 </p>
 
@@ -18,12 +18,15 @@
 
 ## Features
 
-- **Ad-Free Music Streaming:** Built-in **Shields** block YouTube ad endpoints, ad-break requests, and tracking domains, while stripping `utm_*`, `fbclid`, and `gclid` parameters.
-- **Background & Screen-Off Playback:** Keeps music playing uninterrupted when you minimize the app, switch apps, or lock your phone screen.
-- **Lock-Screen & Notification Controls:** Dedicated `mediaPlayback` foreground service with **Previous**, **Play/Pause**, **Next**, and **Stop** controls plus live song title, artist, and album artwork.
-- **YT Music, YouTube & Private Tabs:** Round Home chooser for **YT Music**, **YouTube** (with Shorts &amp; Open App hidden, edge-to-edge fullscreen &amp; video-only pinch zoom), and **New Tab** / **Private Tab** (cookies &amp; account logins disabled) with a live tab-count switcher.
-- **Ultra-Light Native APK (0.83 MB):** Built in native Kotlin using Android's system `WebView` with R8 release minification and resource shrinking.
-- **In-App Update Alerts:** Checks [`version.json`](./version.json) on launch and prompts when a newer release is available.
+- **Ad-Free Streaming &amp; Heavy Popunder Blocker:** Built-in **Shields** block YouTube ads/Shorts, popunders, click-hijack listeners, third-party spam TLDs/scripts, invisible overlays, and banner ads, while stripping `utm_*`, `fbclid`, and `gclid` tracking parameters.
+- **Background &amp; Screen-Off Playback:** Keeps music and video playing uninterrupted when you minimize the app, switch apps, or lock your phone screen.
+- **Lock-Screen &amp; Notification Controls:** Dedicated `mediaPlayback` foreground service with **Previous**, **Play/Pause**, **Next**, **Seek Bar**, and **Stop** controls plus live song title, artist, and album artwork.
+- **YouTube Floating Mini-Player:** Swipe down with 1 finger on the video player or press **Back** to drop into a 4-corner draggable &amp; snap mini-player (tap to expand, Pause/Play &amp; Close controls), with a clean Watch UI.
+- **Full-Screen History, Downloads &amp; Bookmarks:** Dark full-screen view with search, date grouping, History delete options (**Last 1 Hour**, **Last 24 Hours**, **Delete All**), and live download stats (`%`, `MB/GB`, `KB/s`–`MB/s`).
+- **YT Music, YouTube, Desktop Mode &amp; Private Tabs:** Round Home chooser for **YT Music**, **YouTube**, and **New Tab** / **Private Tab** (cookies &amp; account logins disabled) with a live tab-count switcher and `1280px` Desktop Site mode.
+- **100% Privacy-First:** Zero personal data is collected, tracked, or stored on any server; all browsing data stays locally on your device.
+- **Ultra-Light Native APK (0.85 MB):** Built in native Kotlin using Android's system `WebView` with R8 release minification and resource shrinking.
+- **1-Click In-App Update:** Checks [`version.json`](./version.json) on launch, downloads `MELOX.apk` directly inside the app with live progress, and opens the Android installer prompt.
 
 ---
 
@@ -31,16 +34,25 @@
 
 <table align="center">
   <tr>
-    <td rowspan="2" align="center" valign="middle">
-      <img src="./screenshots/apk-player-view.jpg" alt="Melox Player APK View" width="240" />
+    <td align="center" valign="middle">
+      <img src="./screenshots/apk-home.jpg" alt="Melox Player Home Chooser" width="160" />
     </td>
     <td align="center" valign="middle">
-      <img src="./screenshots/apk-artists-banner.jpg" alt="Melox Player Personalized Music Experience" width="320" />
+      <img src="./screenshots/apk-youtube.jpg" alt="Ad-Free YouTube (No Shorts)" width="160" />
+    </td>
+    <td align="center" valign="middle">
+      <img src="./screenshots/apk-ytmusic.jpg" alt="Ad-Free YT Music" width="160" />
+    </td>
+    <td align="center" valign="middle">
+      <img src="./screenshots/apk-search.jpg" alt="Melox Search &amp; Shortcuts" width="160" />
+    </td>
+    <td align="center" valign="middle">
+      <img src="./screenshots/apk-tabs.jpg" alt="Multi-Tab &amp; Private Tabs" width="160" />
     </td>
   </tr>
   <tr>
-    <td align="center" valign="middle">
-      <img src="./screenshots/apk-media-controls.jpg" alt="Notification Media Controls with Song Artwork" width="320" />
+    <td colspan="5" align="center" valign="middle">
+      <img src="./screenshots/apk-media-controls.jpg" alt="Notification Media Controls with Song Artwork" width="360" />
     </td>
   </tr>
 </table>
@@ -76,8 +88,11 @@ MELOX/
 │       │       └── MediaNotification.kt
 │       └── res/
 ├── screenshots/
-│   ├── apk-artists-banner.jpg
-│   ├── apk-player-view.jpg
+│   ├── apk-home.jpg
+│   ├── apk-youtube.jpg
+│   ├── apk-ytmusic.jpg
+│   ├── apk-search.jpg
+│   ├── apk-tabs.jpg
 │   ├── apk-media-controls.jpg
 │   └── melox-landing.jpg
 ├── index.html
