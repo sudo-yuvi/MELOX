@@ -208,7 +208,7 @@ class BrowserActivity : AppCompatActivity() {
                     else -> ""
                 }
                 if (js.isNotEmpty() && tabs.isNotEmpty()) {
-                    val targetWv = if (activeTab.modeHomeUrl == HOME_URL || activeTab.modeHomeUrl == YOUTUBE_URL || activeTab.url.contains("youtube.com")) {
+                    val targetWv = ytMiniTab?.webView ?: if (activeTab.modeHomeUrl == HOME_URL || activeTab.modeHomeUrl == YOUTUBE_URL || activeTab.url.contains("youtube.com")) {
                         webView
                     } else {
                         tabs.firstOrNull {
@@ -267,6 +267,11 @@ class BrowserActivity : AppCompatActivity() {
                             if (modeHome == HOME_URL) {
                                 promptLeaveMediaToHome("YT Music")
                             } else {
+                                closeYtMiniPlayer()
+                                closeTab(activeTabIndex)
+                                if (tabs.none { it.modeHomeUrl == HOME_URL }) {
+                                    stopService(Intent(this@BrowserActivity, PlaybackService::class.java))
+                                }
                                 showHomeChooser()
                             }
                         } else {
@@ -276,10 +281,15 @@ class BrowserActivity : AppCompatActivity() {
                                     null
                                 )
                             } else {
-                                webView.evaluateJavascript(
-                                    "(function(){ var h = document.querySelector('ytm-pivot-bar-item-renderer a[href=\"/\"], a#home-icon, ytm-home-logo a, ytm-mobile-topbar-renderer a[href=\"/\"]'); if (h) { h.click(); } else if (history.length > 1) { history.go(-(history.length - 1)); } })();",
-                                    null
-                                )
+                                val isWatchPage = cur?.path?.startsWith("/watch") == true || cur?.path?.startsWith("/shorts") == true
+                                if (isWatchPage) {
+                                    minimizeYouTubeToMiniPlayer()
+                                } else {
+                                    webView.evaluateJavascript(
+                                        "(function(){ var h = document.querySelector('ytm-pivot-bar-item-renderer a[href=\"/\"], a#home-icon, ytm-home-logo a, ytm-mobile-topbar-renderer a[href=\"/\"]'); if (h) { h.click(); } else if (history.length > 1) { history.go(-(history.length - 1)); } })();",
+                                        null
+                                    )
+                                }
                             }
                         }
                     } else if (webView.canGoBack()) {
@@ -448,6 +458,13 @@ class BrowserActivity : AppCompatActivity() {
         }
         tabSwitcherOverlay.visibility = View.GONE
         toolbar.visibility = View.GONE
+        closeYtMiniPlayer()
+        tabs.filter { it.modeHomeUrl == YOUTUBE_URL }.forEach { ytTab ->
+            ytTab.webView.evaluateJavascript(
+                "document.querySelectorAll('video,audio').forEach(function(m){m.pause();});",
+                null
+            )
+        }
         homeChooserContainer.visibility = View.VISIBLE
         val browserTabCount = tabs.count { it.modeHomeUrl == null && it.url.isNotBlank() }
         if (browserTabCount > 0) {
@@ -503,6 +520,8 @@ class BrowserActivity : AppCompatActivity() {
             javaScriptCanOpenWindowsAutomatically = false
             setSupportMultipleWindows(false)
         }
+        wv.isVerticalScrollBarEnabled = false
+        wv.isHorizontalScrollBarEnabled = false
         CookieManager.getInstance().apply {
             setAcceptCookie(!isPrivate)
             setAcceptThirdPartyCookies(wv, !isPrivate)
@@ -511,6 +530,47 @@ class BrowserActivity : AppCompatActivity() {
 
         wv.setDownloadListener { url, userAgent, contentDisposition, mimeType, _ ->
             enqueueDownload(url, userAgent, contentDisposition, mimeType)
+        }
+
+        val swipeDensity = resources.displayMetrics.density
+        var downX = 0f
+        var downY = 0f
+        var startedInPlayer = false
+        var swipeMinimized = false
+        wv.setOnTouchListener { v, ev ->
+            when (ev.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    downX = ev.x
+                    downY = ev.y
+                    swipeMinimized = false
+                    val isWatch = tab == activeTab &&
+                        tab.modeHomeUrl == YOUTUBE_URL &&
+                        customView == null &&
+                        (tab.url.contains("/watch") || tab.url.contains("/shorts"))
+                    startedInPlayer = isWatch && ev.y <= (v.height * 0.42f)
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    if (startedInPlayer && !swipeMinimized && ev.pointerCount == 1) {
+                        val dy = ev.y - downY
+                        val dx = ev.x - downX
+                        if (dy > 42f * swipeDensity && dy > kotlin.math.abs(dx) * 1.4f) {
+                            swipeMinimized = true
+                            startedInPlayer = false
+                            val cancelEv = MotionEvent.obtain(ev).apply { action = MotionEvent.ACTION_CANCEL }
+                            v.onTouchEvent(cancelEv)
+                            cancelEv.recycle()
+                            v.post { minimizeYouTubeToMiniPlayer() }
+                            return@setOnTouchListener true
+                        }
+                    } else if (ev.pointerCount > 1) {
+                        startedInPlayer = false
+                    }
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    startedInPlayer = false
+                }
+            }
+            false
         }
 
         wv.webViewClient = object : WebViewClient() {
@@ -565,6 +625,11 @@ class BrowserActivity : AppCompatActivity() {
             override fun onPageStarted(view: WebView?, url: String?, favicon: android.graphics.Bitmap?) {
                 ShieldsBlocker.resetCount()
                 tab.url = url ?: ""
+                if (tab == activeTab && tab.modeHomeUrl == YOUTUBE_URL && ytMiniTab != null &&
+                    (url?.contains("/watch") == true || url?.contains("/shorts/") == true)
+                ) {
+                    closeYtMiniPlayer()
+                }
                 if (tab == activeTab) {
                     if (!url.isNullOrBlank() && url != "https://melox.local/") {
                         urlBar.setText(url)
@@ -572,6 +637,18 @@ class BrowserActivity : AppCompatActivity() {
                         urlBar.setText("")
                     }
                     injectBackgroundAndAdBlockScripts()
+                }
+            }
+
+            override fun doUpdateVisitedHistory(view: WebView?, url: String?, isReload: Boolean) {
+                super.doUpdateVisitedHistory(view, url, isReload)
+                if (!url.isNullOrBlank()) {
+                    tab.url = url
+                    if (tab == activeTab && tab.modeHomeUrl == YOUTUBE_URL && ytMiniTab != null &&
+                        (url.contains("/watch") || url.contains("/shorts/"))
+                    ) {
+                        closeYtMiniPlayer()
+                    }
                 }
             }
 
@@ -1600,6 +1677,364 @@ class BrowserActivity : AppCompatActivity() {
         val u = tab.url
         urlBar.setText(if (u.isNotBlank() && u != "https://melox.local/") u else "")
         updateTabBadge()
+        if (ytMiniTab != null && tab.modeHomeUrl == YOUTUBE_URL) {
+            ytMiniTab?.webView?.visibility = View.VISIBLE
+            ytMiniTab?.webView?.bringToFront()
+            ytMiniPlayerCard?.visibility = View.VISIBLE
+            ytMiniPlayerCard?.bringToFront()
+        } else {
+            ytMiniTab?.webView?.visibility = View.GONE
+            ytMiniPlayerCard?.visibility = View.GONE
+        }
+    }
+
+    private var ytMiniTab: BrowserTab? = null
+    private var ytMiniPlayerCard: FrameLayout? = null
+    private var ytMiniPlayPauseBtn: TextView? = null
+    private var ytMiniPaused = false
+
+    private fun ensureYtMiniPlayerCard(): FrameLayout {
+        ytMiniPlayerCard?.let { return it }
+        val dp = resources.displayMetrics.density
+        val card = FrameLayout(this).apply {
+            background = android.graphics.drawable.GradientDrawable().apply {
+                cornerRadius = 12 * dp
+                setColor(Color.TRANSPARENT)
+                setStroke((1 * dp).toInt(), Color.parseColor("#2A2A35"))
+            }
+            elevation = 18 * dp
+            visibility = View.GONE
+            layoutParams = FrameLayout.LayoutParams(
+                (188 * dp).toInt(),
+                (106 * dp).toInt(),
+                Gravity.TOP or Gravity.START
+            )
+        }
+        val miniW = (188 * dp).toInt()
+        val miniH = (106 * dp).toInt()
+        val padX = (12 * dp).toInt()
+        val topSafe = (54 * dp).toInt()
+        val bottomSafe = (60 * dp).toInt()
+        val updateMiniPosition = { left: Int, top: Int ->
+            (card.layoutParams as? FrameLayout.LayoutParams)?.let { lp ->
+                lp.gravity = Gravity.TOP or Gravity.START
+                lp.leftMargin = left
+                lp.topMargin = top
+                card.layoutParams = lp
+            }
+            (ytMiniTab?.webView?.layoutParams as? FrameLayout.LayoutParams)?.let { lp ->
+                lp.gravity = Gravity.TOP or Gravity.START
+                lp.leftMargin = left
+                lp.topMargin = top
+                ytMiniTab?.webView?.layoutParams = lp
+            }
+        }
+        var dragStartRawX = 0f
+        var dragStartRawY = 0f
+        var dragStartLeft = 0
+        var dragStartTop = 0
+        var isDraggingMini = false
+        val tapOverlay = View(this).apply {
+            layoutParams = FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+            )
+            setOnTouchListener { _, ev ->
+                val w = webContainer.width.takeIf { it > 0 } ?: resources.displayMetrics.widthPixels
+                val h = webContainer.height.takeIf { it > 0 } ?: resources.displayMetrics.heightPixels
+                val maxLeft = maxOf(padX, w - miniW - padX)
+                val maxTop = maxOf(topSafe, h - miniH - bottomSafe)
+                when (ev.actionMasked) {
+                    MotionEvent.ACTION_DOWN -> {
+                        val lp = card.layoutParams as? FrameLayout.LayoutParams
+                        dragStartRawX = ev.rawX
+                        dragStartRawY = ev.rawY
+                        dragStartLeft = lp?.leftMargin ?: maxLeft
+                        dragStartTop = lp?.topMargin ?: maxTop
+                        isDraggingMini = false
+                        true
+                    }
+                    MotionEvent.ACTION_MOVE -> {
+                        val dx = ev.rawX - dragStartRawX
+                        val dy = ev.rawY - dragStartRawY
+                        if (!isDraggingMini && (kotlin.math.abs(dx) > 8 * dp || kotlin.math.abs(dy) > 8 * dp)) {
+                            isDraggingMini = true
+                        }
+                        if (isDraggingMini) {
+                            val newLeft = (dragStartLeft + dx.toInt()).coerceIn(padX, maxLeft)
+                            val newTop = (dragStartTop + dy.toInt()).coerceIn(topSafe, maxTop)
+                            updateMiniPosition(newLeft, newTop)
+                        }
+                        true
+                    }
+                    MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                        if (!isDraggingMini) {
+                            expandYtMiniPlayer()
+                        } else {
+                            val lp = card.layoutParams as? FrameLayout.LayoutParams
+                            val curLeft = lp?.leftMargin ?: maxLeft
+                            val curTop = lp?.topMargin ?: maxTop
+                            val snapLeft = if (curLeft + miniW / 2 < w / 2) padX else maxLeft
+                            val snapTop = if (curTop + miniH / 2 < h / 2) topSafe else maxTop
+                            android.animation.ValueAnimator.ofFloat(0f, 1f).apply {
+                                duration = 160L
+                                addUpdateListener { anim ->
+                                    val f = anim.animatedValue as Float
+                                    val l = (curLeft + (snapLeft - curLeft) * f).toInt()
+                                    val t = (curTop + (snapTop - curTop) * f).toInt()
+                                    updateMiniPosition(l, t)
+                                }
+                                start()
+                            }
+                        }
+                        true
+                    }
+                    else -> false
+                }
+            }
+        }
+        val playPauseBtn = TextView(this).apply {
+            text = "⏸"
+            gravity = Gravity.CENTER
+            setTextColor(Color.WHITE)
+            textSize = 13f
+            background = android.graphics.drawable.GradientDrawable().apply {
+                shape = android.graphics.drawable.GradientDrawable.OVAL
+                setColor(Color.parseColor("#B3000000"))
+            }
+            layoutParams = FrameLayout.LayoutParams(
+                (30 * dp).toInt(),
+                (30 * dp).toInt(),
+                Gravity.TOP or Gravity.START
+            ).apply {
+                marginStart = (6 * dp).toInt()
+                topMargin = (6 * dp).toInt()
+            }
+            setOnClickListener {
+                val mini = ytMiniTab ?: return@setOnClickListener
+                ytMiniPaused = !ytMiniPaused
+                text = if (ytMiniPaused) "▶" else "⏸"
+                val js = if (ytMiniPaused) {
+                    "(function(){ window.__meloxAllowMiniPause = true; var mp=document.getElementById('movie_player'); if(mp&&mp.pauseVideo)mp.pauseVideo(); document.querySelectorAll('video,audio').forEach(function(m){ m.pause(); }); setTimeout(function(){ window.__meloxAllowMiniPause = false; }, 150); })();"
+                } else {
+                    "(function(){ window.__meloxAllowMiniPause = false; var mp=document.getElementById('movie_player'); if(mp&&mp.playVideo)mp.playVideo(); document.querySelectorAll('video,audio').forEach(function(m){ m.play().catch(function(){}); }); })();"
+                }
+                mini.webView.evaluateJavascript(js, null)
+            }
+        }
+        val closeBtn = TextView(this).apply {
+            text = "✕"
+            gravity = Gravity.CENTER
+            setTextColor(Color.WHITE)
+            textSize = 13f
+            background = android.graphics.drawable.GradientDrawable().apply {
+                shape = android.graphics.drawable.GradientDrawable.OVAL
+                setColor(Color.parseColor("#B3000000"))
+            }
+            layoutParams = FrameLayout.LayoutParams(
+                (30 * dp).toInt(),
+                (30 * dp).toInt(),
+                Gravity.TOP or Gravity.END
+            ).apply {
+                marginEnd = (6 * dp).toInt()
+                topMargin = (6 * dp).toInt()
+            }
+            setOnClickListener { closeYtMiniPlayer() }
+        }
+        card.addView(tapOverlay)
+        card.addView(playPauseBtn)
+        card.addView(closeBtn)
+        webContainer.addView(card)
+        ytMiniPlayerCard = card
+        ytMiniPlayPauseBtn = playPauseBtn
+        return card
+    }
+
+    private fun minimizeYouTubeToMiniPlayer() {
+        if (tabs.isEmpty()) return
+        closeYtMiniPlayer()
+        val dp = resources.displayMetrics.density
+        val playingTab = activeTab
+        val idx = activeTabIndex
+        val browseTab = createTab(isPrivate = false).apply {
+            modeHomeUrl = YOUTUBE_URL
+            url = YOUTUBE_URL
+        }
+        tabs[idx] = browseTab
+        webContainer.addView(
+            browseTab.webView,
+            0,
+            FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+            )
+        )
+        val card = ensureYtMiniPlayerCard()
+        val w = webContainer.width.takeIf { it > 0 } ?: resources.displayMetrics.widthPixels
+        val h = webContainer.height.takeIf { it > 0 } ?: resources.displayMetrics.heightPixels
+        val miniW = (188 * dp).toInt()
+        val miniH = (106 * dp).toInt()
+        val padX = (12 * dp).toInt()
+        val topSafe = (54 * dp).toInt()
+        val bottomSafe = (60 * dp).toInt()
+        val initLeft = maxOf(padX, w - miniW - padX)
+        val initTop = maxOf(topSafe, h - miniH - bottomSafe)
+        card.layoutParams = FrameLayout.LayoutParams(
+            miniW,
+            miniH,
+            Gravity.TOP or Gravity.START
+        ).apply {
+            leftMargin = initLeft
+            topMargin = initTop
+        }
+        playingTab.webView.layoutParams = FrameLayout.LayoutParams(
+            miniW,
+            miniH,
+            Gravity.TOP or Gravity.START
+        ).apply {
+            leftMargin = initLeft
+            topMargin = initTop
+        }
+        playingTab.webView.outlineProvider = object : android.view.ViewOutlineProvider() {
+            override fun getOutline(view: View, outline: android.graphics.Outline) {
+                outline.setRoundRect(0, 0, view.width, view.height, 12f * dp)
+            }
+        }
+        playingTab.webView.clipToOutline = true
+        playingTab.webView.elevation = 16 * dp
+        playingTab.webView.visibility = View.VISIBLE
+        ytMiniTab = playingTab
+        ytMiniPaused = false
+        ytMiniPlayPauseBtn?.text = "⏸"
+        val miniJs = """
+            (function(){
+              window.__meloxMiniLock = true;
+              window.__meloxAllowMiniPause = false;
+              if (!HTMLMediaElement.prototype.__meloxOrigPause) {
+                HTMLMediaElement.prototype.__meloxOrigPause = HTMLMediaElement.prototype.pause;
+                HTMLMediaElement.prototype.pause = function() {
+                  if (window.__meloxMiniLock && !window.__meloxAllowMiniPause) return;
+                  return HTMLMediaElement.prototype.__meloxOrigPause.apply(this, arguments);
+                };
+              }
+              var st = document.getElementById('__melox_mini_css');
+              if (!st && document.head) {
+                st = document.createElement('style');
+                st.id = '__melox_mini_css';
+                st.textContent = 'html.__melox_mini, html.__melox_mini body { overflow: hidden !important; background: #000 !important; margin: 0 !important; padding: 0 !important; } html.__melox_mini #player-container-id, html.__melox_mini .html5-video-player, html.__melox_mini .html5-video-container, html.__melox_mini video { position: fixed !important; top: 0 !important; left: 0 !important; width: 100vw !important; height: 100vh !important; max-width: 100vw !important; max-height: 100vh !important; object-fit: cover !important; z-index: 2147483647 !important; background: #000 !important; } html.__melox_mini .ytp-chrome-top, html.__melox_mini .ytp-chrome-bottom, html.__melox_mini ytm-mobile-topbar-renderer, html.__melox_mini .player-controls-content, html.__melox_mini .player-controls-background, html.__melox_mini .ytm-player-controls-background, html.__melox_mini .ytp-gradient-top, html.__melox_mini .ytp-gradient-bottom, html.__melox_mini .ytp-pause-overlay, html.__melox_mini ytm-custom-control { display: none !important; opacity: 0 !important; }';
+                document.head.appendChild(st);
+              }
+              document.documentElement.classList.add('__melox_mini');
+              window.scrollTo(0, 0);
+              var mp = document.getElementById('movie_player');
+              if (mp && mp.playVideo) mp.playVideo();
+              document.querySelectorAll('video').forEach(function(v){
+                if (!v.__meloxMiniPauseListener) {
+                  v.__meloxMiniPauseListener = true;
+                  v.addEventListener('pause', function() {
+                    if (window.__meloxMiniLock && !window.__meloxAllowMiniPause) {
+                      setTimeout(function() {
+                        if (window.__meloxMiniLock && !window.__meloxAllowMiniPause && v.paused) {
+                          v.play().catch(function(){});
+                        }
+                      }, 40);
+                    }
+                  });
+                }
+                if (v.paused) v.play().catch(function(){});
+              });
+            })();
+        """.trimIndent()
+        playingTab.webView.evaluateJavascript(miniJs, null)
+        playingTab.webView.postDelayed({
+            if (ytMiniTab == playingTab && !ytMiniPaused) {
+                playingTab.webView.evaluateJavascript(
+                    "(function(){ var mp=document.getElementById('movie_player'); if(mp&&mp.playVideo)mp.playVideo(); document.querySelectorAll('video').forEach(function(v){ if(v.paused) v.play().catch(function(){}); }); })();",
+                    null
+                )
+            }
+        }, 250L)
+        browseTab.webView.loadUrl(YOUTUBE_URL)
+        switchToTab(idx)
+        playingTab.webView.bringToFront()
+        card.visibility = View.VISIBLE
+        card.bringToFront()
+    }
+
+    private fun expandYtMiniPlayer() {
+        val mini = ytMiniTab ?: return
+        val wasPaused = ytMiniPaused
+        ytMiniTab = null
+        ytMiniPlayerCard?.visibility = View.GONE
+        mini.webView.clipToOutline = false
+        mini.webView.outlineProvider = android.view.ViewOutlineProvider.BACKGROUND
+        mini.webView.elevation = 0f
+        mini.webView.layoutParams = FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.MATCH_PARENT
+        )
+        mini.webView.requestLayout()
+        mini.webView.invalidate()
+        val ytIdx = tabs.indexOfFirst { it.modeHomeUrl == YOUTUBE_URL }
+        if (ytIdx != -1) {
+            val old = tabs[ytIdx]
+            old.webView.stopLoading()
+            webContainer.removeView(old.webView)
+            old.webView.destroy()
+            tabs[ytIdx] = mini
+            switchToTab(ytIdx)
+        } else {
+            tabs.add(mini)
+            switchToTab(tabs.lastIndex)
+        }
+        mini.webView.visibility = View.VISIBLE
+        mini.webView.bringToFront()
+        val expandJs = """
+            (function(){
+              window.__meloxMiniLock = false;
+              window.__meloxAllowMiniPause = false;
+              document.documentElement.classList.remove('__melox_mini');
+              var s = document.getElementById('__melox_mini_css');
+              if (s) s.remove();
+              document.documentElement.style.overflow = '';
+              document.body.style.overflow = '';
+              var tb = document.querySelector('ytm-mobile-topbar-renderer');
+              if (tb) tb.style.removeProperty('display');
+              window.dispatchEvent(new Event('resize'));
+              var mp = document.getElementById('movie_player');
+              if (mp && mp.setSize) { try { mp.setSize(); } catch(_) {} }
+              if (${if (wasPaused) "false" else "true"}) {
+                if (mp && mp.playVideo) mp.playVideo();
+                document.querySelectorAll('video').forEach(function(v){
+                  v.style.opacity = '0.99';
+                  requestAnimationFrame(function(){ v.style.opacity = '1'; });
+                  if (v.paused) v.play().catch(function(){});
+                });
+              }
+            })();
+        """.trimIndent()
+        mini.webView.evaluateJavascript(expandJs, null)
+        mini.webView.postDelayed({
+            mini.webView.requestLayout()
+            mini.webView.invalidate()
+            mini.webView.evaluateJavascript(expandJs, null)
+        }, 120L)
+        mini.webView.postDelayed({
+            mini.webView.evaluateJavascript(expandJs, null)
+        }, 320L)
+    }
+
+    private fun closeYtMiniPlayer() {
+        val mini = ytMiniTab ?: return
+        ytMiniTab = null
+        ytMiniPlayerCard?.visibility = View.GONE
+        mini.webView.evaluateJavascript(
+            "window.__meloxMiniLock = false; window.__meloxAllowMiniPause = true; document.querySelectorAll('video,audio').forEach(function(m){m.pause();});",
+            null
+        )
+        (mini.webView.parent as? ViewGroup)?.removeView(mini.webView)
+        mini.webView.stopLoading()
+        mini.webView.destroy()
     }
 
     private fun openNewTab(isPrivate: Boolean) {
@@ -2293,6 +2728,45 @@ class BrowserActivity : AppCompatActivity() {
                     });
                   }
                   if (location.hostname.indexOf('youtube.com') === -1) return;
+                  var isWatch = location.pathname.indexOf('/watch') === 0 || location.pathname.indexOf('/shorts') === 0;
+                  document.querySelectorAll('ytm-mobile-topbar-renderer, #header-bar, header.mobile-topbar-header, ytd-masthead').forEach(function(tb) {
+                    if (isWatch) {
+                      tb.style.setProperty('display', 'none', 'important');
+                    } else {
+                      tb.style.removeProperty('display');
+                    }
+                  });
+                  var pc = document.getElementById('player-container-id');
+                  var below = document.querySelector('ytm-single-column-watch-next-results-renderer, .watch-below-the-player');
+                  if (pc) {
+                    if (isWatch) {
+                      pc.style.setProperty('top', '0px', 'important');
+                      pc.style.setProperty('z-index', '30', 'important');
+                      if (below && window.scrollY === 0) {
+                        var pcRect = pc.getBoundingClientRect();
+                        var bRect = below.getBoundingClientRect();
+                        if (pcRect.bottom > 0 && bRect.top > pcRect.bottom + 2) {
+                          var curMt = parseFloat(window.getComputedStyle(below).marginTop) || 0;
+                          below.style.setProperty('margin-top', (curMt - (bRect.top - pcRect.bottom)) + 'px', 'important');
+                        }
+                      }
+                    } else {
+                      pc.style.removeProperty('top');
+                      pc.style.removeProperty('z-index');
+                      if (below) below.style.removeProperty('margin-top');
+                    }
+                  } else if (below && !isWatch) {
+                    below.style.removeProperty('margin-top');
+                  }
+                  document.querySelectorAll('ytm-related-chip-cloud-renderer, ytm-watch ytm-feed-filter-chip-bar-renderer').forEach(function(ch) {
+                    if (isWatch) {
+                      ch.style.setProperty('position', 'static', 'important');
+                      ch.style.setProperty('top', 'auto', 'important');
+                    } else {
+                      ch.style.removeProperty('position');
+                      ch.style.removeProperty('top');
+                    }
+                  });
                   document.querySelectorAll('ytm-reel-shelf-renderer, ytm-shorts-lockup-view-model, ytm-open-app-button-renderer, .open-app-button, ytmusic-nav-bar a.ytmusic-logo, ytmusic-nav-bar ytmusic-logo, ytmusic-nav-bar .left-content a[href="/"], ytm-home-logo, a#home-icon, ytm-mobile-topbar-renderer ytm-home-logo, ytm-mobile-topbar-renderer a[href="/"], ytm-topbar-logo-renderer, ytd-topbar-logo-renderer').forEach(function(el) {
                     el.style.display = 'none';
                   });
@@ -2496,7 +2970,7 @@ class BrowserActivity : AppCompatActivity() {
                                 .setTitle("Update Available (v$remoteVersion)")
                                 .setMessage("A newer version of Melox Player is available.")
                                 .setPositiveButton("Update Now") { _, _ ->
-                                    startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(apkUrl)))
+                                    downloadAndInstallUpdate(apkUrl)
                                 }
                                 .setNegativeButton("Later", null)
                                 .show()
