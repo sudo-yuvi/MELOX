@@ -701,6 +701,53 @@
         background: rgba(255, 255, 255, 0.1);
       }
 
+      .legal-grid {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 16px;
+      }
+
+      .legal-card {
+        padding: 22px 24px;
+        border-radius: 18px;
+        border: 1px solid var(--border);
+        background: rgba(255, 255, 255, 0.025);
+      }
+
+      .legal-card h3 {
+        margin: 0 0 12px;
+        font-size: 16px;
+        font-weight: 700;
+        color: var(--text);
+      }
+
+      .legal-card ul {
+        margin: 0;
+        padding-left: 18px;
+        display: grid;
+        gap: 8px;
+        color: var(--muted);
+        font-size: 13.5px;
+        line-height: 1.55;
+      }
+
+      .legal-card strong {
+        color: var(--text);
+      }
+
+      .footer-links {
+        display: flex;
+        align-items: center;
+        gap: 18px;
+        flex-wrap: wrap;
+      }
+
+      @media (max-width: 780px) {
+        .legal-grid {
+          grid-template-columns: 1fr;
+        }
+      }
+
       .qr-panel {
         display: flex;
         flex-direction: column;
@@ -1012,6 +1059,72 @@
         </div>
       </section>
 
+      <section id="legal" class="section">
+        <div class="section-head">
+          <h2>Disclaimer &amp; Terms</h2>
+          <p>Important legal notice and usage terms for Melox Player.</p>
+        </div>
+        <div class="legal-grid">
+          <div id="disclaimer" class="legal-card">
+            <h3>Disclaimer</h3>
+            <ul>
+              <li>
+                <strong>No Affiliation:</strong> Melox Player is an independent Android app and is
+                not affiliated with, endorsed by, or sponsored by Google LLC, YouTube, YouTube Music,
+                or any third-party website accessed through the browser.
+              </li>
+              <li>
+                <strong>No Content Hosting:</strong> Melox Player does not host, upload, store, or
+                distribute any audio, video, or media files. It renders publicly available web
+                content through Android&apos;s system WebView.
+              </li>
+              <li>
+                <strong>Zero Data Collection:</strong> Melox Player does not collect, track, or
+                upload personal user data to any external server. History, bookmarks, and downloads
+                stay locally on your device.
+              </li>
+            </ul>
+          </div>
+
+          <div id="terms" class="legal-card">
+            <h3>Terms &amp; Conditions</h3>
+            <ul>
+              <li>
+                <strong>Responsible Use:</strong> By using Melox Player, you agree to comply with
+                applicable local laws and the terms of any third-party websites you visit.
+              </li>
+              <li>
+                <strong>Downloads &amp; Copyright:</strong> Users are solely responsible for any
+                files they download and must respect copyright and intellectual property rights.
+              </li>
+              <li>
+                <strong>As-Is Software:</strong> Melox Player is provided &ldquo;as is&rdquo;
+                without warranties of any kind. The developer (<strong>Yuvraj Singh</strong>) is not
+                liable for any damages, data loss, or third-party site changes.
+              </li>
+              <li>
+                <strong>Voluntary Support:</strong> Any UPI donations made to support development
+                are completely voluntary and non-refundable.
+              </li>
+            </ul>
+          </div>
+        </div>
+
+        <div id="contact" class="legal-card" style="margin-top: 16px; display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap;">
+          <div>
+            <h3 style="margin-bottom: 6px;">Contact Us</h3>
+            <p style="margin: 0; color: var(--muted); font-size: 13.5px; line-height: 1.55;">
+              Have questions, bug reports, feedback, or takedown requests? Reach out directly to
+              <strong>Yuvraj Singh</strong> at
+              <a href="mailto:yuvraj001@zohomail.in" style="color: #8ab4f8; text-decoration: none;">yuvraj001@zohomail.in</a>.
+            </p>
+          </div>
+          <a href="mailto:yuvraj001@zohomail.in" class="btn-copy-upi" style="display: inline-flex; align-items: center; text-decoration: none;">
+            Email Us
+          </a>
+        </div>
+      </section>
+
       <div class="bottom-cta">
         <div>
           <h2>Ready to try Melox Player?</h2>
@@ -1027,9 +1140,15 @@
 
       <footer>
         <span>Melox Player &middot; v0.3.7 &middot; Built with &hearts; by Yuvraj Singh</span>
-        <a href="https://github.com/sudo-yuvi/MELOX" target="_blank" rel="noreferrer">
-          github.com/sudo-yuvi/MELOX
-        </a>
+        <div class="footer-links">
+          <a href="#disclaimer">Disclaimer</a>
+          <a href="#terms">Terms &amp; Conditions</a>
+          <a href="#contact">Contact Us</a>
+          <a href="https://github.com/sudo-yuvi/MELOX/blob/main/LICENSE" target="_blank" rel="noreferrer">License</a>
+          <a href="https://github.com/sudo-yuvi/MELOX" target="_blank" rel="noreferrer">
+            github.com/sudo-yuvi/MELOX
+          </a>
+        </div>
       </footer>
     </div>
 
