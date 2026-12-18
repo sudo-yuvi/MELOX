@@ -5,12 +5,12 @@
 <h1 align="center">Melox Player</h1>
 
 <p align="center">
-  Ad-free YouTube Music, YouTube (no Shorts + floating mini-player), &amp; private multi-tab browsing in a lightweight <strong>0.85 MB</strong> native Kotlin APK.
+  Ad-free YouTube Music, YouTube (no Shorts + floating mini-player), &amp; private multi-tab browsing in a lightweight <strong>0.86 MB</strong> native Kotlin APK.
 </p>
 
 <p align="center">
   <a href="https://melox-gules.vercel.app/">Website</a> &bull;
-  <a href="https://github.com/sudo-yuvi/MELOX/releases/latest/download/MELOX.apk">Download APK (v0.3.7)</a> &bull;
+  <a href="https://github.com/sudo-yuvi/MELOX/releases/latest/download/MELOX.apk">Download APK (v0.3.8)</a> &bull;
   <a href="https://github.com/sudo-yuvi/MELOX/releases">Releases</a>
 </p>
 
@@ -25,7 +25,7 @@
 - **Full-Screen History, Downloads &amp; Bookmarks:** Dark full-screen view with search, date grouping, History delete options (**Last 1 Hour**, **Last 24 Hours**, **Delete All**), and live download stats (`%`, `MB/GB`, `KB/s`–`MB/s`).
 - **YT Music, YouTube, Desktop Mode &amp; Private Tabs:** Round Home chooser for **YT Music**, **YouTube**, and **New Tab** / **Private Tab** (cookies &amp; account logins disabled) with a live tab-count switcher and `1280px` Desktop Site mode.
 - **100% Privacy-First:** Zero personal data is collected, tracked, or stored on any server; all browsing data stays locally on your device.
-- **Ultra-Light Native APK (0.85 MB):** Built in native Kotlin using Android's system `WebView` with R8 release minification and resource shrinking.
+- **Ultra-Light Native APK (0.86 MB):** Built in native Kotlin using Android's system `WebView` with R8 release minification and resource shrinking.
 - **1-Click In-App Update:** Checks [`version.json`](./version.json) on launch, downloads `MELOX.apk` directly inside the app with live progress, and opens the Android installer prompt.
 
 ---
