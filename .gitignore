@@ -9,3 +9,7 @@ local.properties
 *.jks
 .env
 .DS_Store
+node_modules/
+windows/dist/
+windows/build/
+*.exe

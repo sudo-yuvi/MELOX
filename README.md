@@ -5,12 +5,13 @@
 <h1 align="center">Melox Player</h1>
 
 <p align="center">
-  Ad-free YouTube Music, YouTube (no Shorts + floating mini-player), &amp; private multi-tab browsing in a lightweight <strong>0.86 MB</strong> native Kotlin APK.
+  Ad-free YouTube Music, YouTube (no Shorts + floating mini-player), &amp; private multi-tab browsing for <strong>Android (0.86 MB APK)</strong> and <strong>Windows (Setup .exe)</strong>.
 </p>
 
 <p align="center">
   <a href="https://melox-gules.vercel.app/">Website</a> &bull;
-  <a href="https://github.com/sudo-yuvi/MELOX/releases/latest/download/MELOX.apk">Download APK (v0.3.8)</a> &bull;
+  <a href="https://github.com/sudo-yuvi/MELOX/releases/latest/download/MELOX.apk">Android APK (v0.3.8)</a> &bull;
+  <a href="https://github.com/sudo-yuvi/MELOX/releases/latest/download/Melox-Player-Setup.exe">Windows Setup (.exe)</a> &bull;
   <a href="https://github.com/sudo-yuvi/MELOX/releases">Releases</a>
 </p>
 
@@ -67,9 +68,15 @@
 
 ## How to Install
 
+### Android (`MELOX.apk` — 0.86 MB)
 1. Download **`MELOX.apk`** from the [Landing Page](https://melox-gules.vercel.app/) or [Latest GitHub Release](https://github.com/sudo-yuvi/MELOX/releases/latest/download/MELOX.apk).
 2. Open the downloaded APK on your Android 8+ device and allow **Install unknown apps** for your browser if prompted.
 3. If Google Play Protect shows an unrecognized-app prompt for the sideloaded APK, tap **Install anyway** to complete installation.
+
+### Windows (`Melox-Player-Setup.exe` — 78.25 MB)
+1. Download **`Melox-Player-Setup.exe`** from the [Landing Page](https://melox-gules.vercel.app/) or [Latest GitHub Release](https://github.com/sudo-yuvi/MELOX/releases/latest/download/Melox-Player-Setup.exe).
+2. Run the setup installer (if Windows SmartScreen appears, click **More info &rarr; Run anyway**) and follow the **Next &rarr; Install** wizard.
+3. Launch **Melox Player** from your Desktop or Start Menu — closing the window minimizes it to the System Tray so music keeps playing in the background.
 
 ---
 
@@ -87,6 +94,12 @@ MELOX/
 │       │       ├── PlaybackService.kt
 │       │       └── MediaNotification.kt
 │       └── res/
+├── windows/
+│   ├── main.js
+│   ├── preload.js
+│   ├── shields.js
+│   ├── home.html
+│   └── package.json
 ├── screenshots/
 │   ├── apk-home.jpg
 │   ├── apk-youtube.jpg
