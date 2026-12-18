@@ -25,13 +25,17 @@
             android:layout_width="match_parent"
             android:layout_height="match_parent" />
 
-        <ScrollView
+        <FrameLayout
             android:id="@+id/homeChooserContainer"
             android:layout_width="match_parent"
             android:layout_height="match_parent"
-            android:background="#09090B"
-            android:fillViewport="true"
-            android:scrollbars="none">
+            android:background="#09090B">
+
+            <ScrollView
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:fillViewport="true"
+                android:scrollbars="none">
 
             <LinearLayout
                 android:layout_width="match_parent"
@@ -200,8 +204,28 @@
                     android:textStyle="bold"
                     android:visibility="gone" />
 
-            </LinearLayout>
-        </ScrollView>
+                </LinearLayout>
+            </ScrollView>
+
+            <TextView
+                android:id="@+id/btnHomeLegal"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_gravity="bottom|end"
+                android:layout_marginEnd="16dp"
+                android:layout_marginBottom="16dp"
+                android:background="@drawable/bg_chip_default"
+                android:clickable="true"
+                android:focusable="true"
+                android:paddingStart="12dp"
+                android:paddingTop="6dp"
+                android:paddingEnd="12dp"
+                android:paddingBottom="6dp"
+                android:text="⚖ T&amp;C · Disclaimer"
+                android:textColor="#A1A1AA"
+                android:textSize="11sp"
+                android:textStyle="bold" />
+        </FrameLayout>
 
         <LinearLayout
             android:id="@+id/tabSwitcherOverlay"

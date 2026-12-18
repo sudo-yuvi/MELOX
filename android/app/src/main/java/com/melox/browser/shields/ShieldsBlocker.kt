@@ -290,7 +290,16 @@ object ShieldsBlocker {
             return true
         }
 
-        if (!isMainFrame && !pageHost.isNullOrBlank()) {
+        val isTrustedMediaCdn = host.endsWith("youtube.com") ||
+            host.endsWith("googlevideo.com") ||
+            host.endsWith("ytimg.com") ||
+            host.endsWith("ggpht.com") ||
+            host.endsWith("googleusercontent.com") ||
+            host.endsWith("googleapis.com") ||
+            host.endsWith("gstatic.com") ||
+            host.endsWith("google.com")
+
+        if (!isMainFrame && !isTrustedMediaCdn && !pageHost.isNullOrBlank()) {
             val basePage = pageHost.lowercase().removePrefix("www.")
             val isThirdParty = host != basePage && !host.endsWith(".$basePage")
             if (isThirdParty) {
