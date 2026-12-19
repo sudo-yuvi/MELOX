@@ -10,7 +10,7 @@
 
 <p align="center">
   <a href="https://melox-gules.vercel.app/">Website</a> &bull;
-  <a href="https://github.com/sudo-yuvi/MELOX/releases/latest/download/MELOX.apk">Android APK (v0.3.8)</a> &bull;
+  <a href="https://github.com/sudo-yuvi/MELOX/releases/latest/download/MELOX.apk">Android APK (v0.3.9)</a> &bull;
   <a href="https://github.com/sudo-yuvi/MELOX/releases">Releases</a>
 </p>
 
