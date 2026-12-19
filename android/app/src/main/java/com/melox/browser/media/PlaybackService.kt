@@ -133,7 +133,7 @@ class PlaybackService : Service() {
             ACTION_PREVIOUS -> onCommandFromNotification?.invoke("previous")
             ACTION_STOP -> stopPlaybackService()
         }
-        return START_STICKY
+        return START_NOT_STICKY
     }
 
     private fun fetchArtworkAsync(urlStr: String) {
@@ -246,6 +246,11 @@ class PlaybackService : Service() {
         releaseLocks()
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf()
+    }
+
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        stopPlaybackService()
+        super.onTaskRemoved(rootIntent)
     }
 
     override fun onDestroy() {
