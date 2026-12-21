@@ -14,6 +14,7 @@ android {
         targetSdkVersion rootProject.ext.targetSdkVersion
         versionCode 10
         versionName "0.3.9"
+        resConfigs "en"
     }
 
     signingConfigs {
@@ -36,6 +37,17 @@ android {
             if (file("../melox-release.keystore").exists()) {
                 signingConfig signingConfigs.release
             }
+        }
+    }
+
+    packaging {
+        resources {
+            excludes += [
+                "META-INF/*.version",
+                "META-INF/androidx.*",
+                "DebugProbesKt.bin",
+                "kotlin/**"
+            ]
         }
     }
 

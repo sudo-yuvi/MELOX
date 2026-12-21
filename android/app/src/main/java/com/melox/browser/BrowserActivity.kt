@@ -152,6 +152,13 @@ class BrowserActivity : AppCompatActivity() {
                 }
             }
         }
+
+        @JavascriptInterface
+        fun openSleepTimer() {
+            runOnUiThread {
+                showSleepTimerPickerDialog()
+            }
+        }
     }
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -419,10 +426,21 @@ class BrowserActivity : AppCompatActivity() {
     private var sleepTimerRunnable: Runnable? = null
     private var sleepTimerEndAtMs: Long = 0L
 
+    private fun updateTimerButtonsUi() {
+        val active = sleepTimerEndAtMs > System.currentTimeMillis()
+        val js = "if (window.__meloxSetTimerActive) window.__meloxSetTimerActive(${if (active) "true" else "false"});"
+        tabs.forEach { t ->
+            if (t.modeHomeUrl == HOME_URL || t.modeHomeUrl == YOUTUBE_URL) {
+                try { t.webView.evaluateJavascript(js, null) } catch (_: Exception) {}
+            }
+        }
+    }
+
     private fun cancelSleepTimer() {
         sleepTimerRunnable?.let { sleepTimerHandler.removeCallbacks(it) }
         sleepTimerRunnable = null
         sleepTimerEndAtMs = 0L
+        updateTimerButtonsUi()
     }
 
     private fun scheduleSleepTimer(minutes: Int) {
@@ -433,10 +451,12 @@ class BrowserActivity : AppCompatActivity() {
         val r = Runnable {
             sleepTimerRunnable = null
             sleepTimerEndAtMs = 0L
+            updateTimerButtonsUi()
             stopAllMediaPlaybackByTimer()
         }
         sleepTimerRunnable = r
         sleepTimerHandler.postDelayed(r, delayMs)
+        updateTimerButtonsUi()
     }
 
     private fun stopAllMediaPlaybackByTimer() {
@@ -3343,7 +3363,42 @@ class BrowserActivity : AppCompatActivity() {
                     });
                   }
                   if (location.hostname.indexOf('youtube.com') === -1) return;
+                  window.__meloxSetTimerActive = function(on) {
+                    window.__meloxTimerActive = !!on;
+                    var b = document.getElementById('__melox_timer_btn');
+                    if (b) b.style.color = on ? '#10B981' : '#FFFFFF';
+                  };
+                  if (typeof window.__meloxTimerActive === 'undefined') {
+                    window.__meloxTimerActive = ${if (sleepTimerEndAtMs > System.currentTimeMillis()) "true" else "false"};
+                  }
+                  function ensureTimerBtn(searchSel, containerSel) {
+                    try {
+                      if (document.getElementById('__melox_timer_btn')) return;
+                      var searchEl = document.querySelector(searchSel);
+                      var parent = (searchEl && searchEl.parentNode) || document.querySelector(containerSel);
+                      if (!parent) return;
+                      var btn = document.createElement('button');
+                      btn.id = '__melox_timer_btn';
+                      btn.type = 'button';
+                      btn.setAttribute('aria-label', 'Sleep Timer');
+                      btn.style.cssText = 'display:inline-flex;align-items:center;justify-content:center;width:36px;height:36px;border-radius:50%;border:none;background:transparent;padding:0;margin:0 4px 0 0;cursor:pointer;flex-shrink:0;color:' + (window.__meloxTimerActive ? '#10B981' : '#FFFFFF') + ';';
+                      btn.innerHTML = '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l2.5 1.5"/><path d="M9 2h6"/><path d="M12 2v3"/></svg>';
+                      btn.addEventListener('click', function(ev) {
+                        ev.preventDefault();
+                        ev.stopPropagation();
+                        if (window.MeloxMedia && window.MeloxMedia.openSleepTimer) {
+                          window.MeloxMedia.openSleepTimer();
+                        }
+                      });
+                      if (searchEl && searchEl.parentNode === parent) {
+                        parent.insertBefore(btn, searchEl);
+                      } else {
+                        parent.insertBefore(btn, parent.firstChild);
+                      }
+                    } catch (_) {}
+                  }
                   if (location.hostname === 'music.youtube.com') {
+                    ensureTimerBtn('ytmusic-nav-bar .right-content ytmusic-search-box, ytmusic-nav-bar .right-content button[aria-label*="Search" i], ytmusic-nav-bar .right-content tp-yt-paper-icon-button, ytmusic-nav-bar .right-content .search-icon, ytmusic-nav-bar ytmusic-search-box', 'ytmusic-nav-bar .right-content');
                     document.querySelectorAll('ytmusic-av-toggle button, ytmusic-av-toggle [role="tab"], ytmusic-av-toggle .av-toggle-button, ytmusic-av-toggle > div').forEach(function(el) {
                       var txt = (el.textContent || '').trim().toLowerCase();
                       var lbl = (el.getAttribute('aria-label') || '').trim().toLowerCase();
@@ -3374,6 +3429,9 @@ class BrowserActivity : AppCompatActivity() {
                     return;
                   }
                   var isWatch = location.pathname.indexOf('/watch') === 0 || location.pathname.indexOf('/shorts') === 0;
+                  if (!isWatch) {
+                    ensureTimerBtn('ytm-mobile-topbar-renderer button[aria-label*="Search" i], ytm-mobile-topbar-renderer .topbar-menu-button-avatar-button, ytm-mobile-topbar-renderer ytm-search-box', 'ytm-mobile-topbar-renderer .mobile-topbar-header-content, ytm-mobile-topbar-renderer');
+                  }
                   document.querySelectorAll('ytm-mobile-topbar-renderer, #header-bar, header.mobile-topbar-header, ytm-header-bar, ytd-masthead').forEach(function(tb) {
                     if (isWatch) {
                       tb.style.setProperty('display', 'none', 'important');
