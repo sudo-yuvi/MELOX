@@ -425,14 +425,66 @@ class BrowserActivity : AppCompatActivity() {
     private val sleepTimerHandler = android.os.Handler(android.os.Looper.getMainLooper())
     private var sleepTimerRunnable: Runnable? = null
     private var sleepTimerEndAtMs: Long = 0L
+    private var sleepTimerOverlayBtn: android.widget.ImageView? = null
+
+    private fun ensureSleepTimerOverlayBtn(): android.widget.ImageView {
+        sleepTimerOverlayBtn?.let { return it }
+        val dp = resources.displayMetrics.density
+        val parent = webContainer.parent as ViewGroup
+        val btn = android.widget.ImageView(this).apply {
+            setImageResource(R.drawable.ic_sleep_timer)
+            scaleType = android.widget.ImageView.ScaleType.CENTER_INSIDE
+            val pad = (8 * dp).toInt()
+            setPadding(pad, pad, pad, pad)
+            visibility = View.GONE
+            layoutParams = FrameLayout.LayoutParams(
+                (38 * dp).toInt(),
+                (38 * dp).toInt(),
+                Gravity.TOP or Gravity.END
+            ).apply {
+                topMargin = (4 * dp).toInt()
+                marginEnd = (92 * dp).toInt()
+            }
+            setOnClickListener {
+                showSleepTimerPickerDialog()
+            }
+        }
+        val hcIdx = parent.indexOfChild(homeChooserContainer)
+        if (hcIdx >= 0) parent.addView(btn, hcIdx) else parent.addView(btn)
+        sleepTimerOverlayBtn = btn
+        return btn
+    }
 
     private fun updateTimerButtonsUi() {
         val active = sleepTimerEndAtMs > System.currentTimeMillis()
-        val js = "if (window.__meloxSetTimerActive) window.__meloxSetTimerActive(${if (active) "true" else "false"});"
-        tabs.forEach { t ->
-            if (t.modeHomeUrl == HOME_URL || t.modeHomeUrl == YOUTUBE_URL) {
-                try { t.webView.evaluateJavascript(js, null) } catch (_: Exception) {}
+        val btn = ensureSleepTimerOverlayBtn()
+        val show = tabs.isNotEmpty() &&
+            homeChooserContainer.visibility != View.VISIBLE &&
+            tabSwitcherOverlay.visibility != View.VISIBLE &&
+            customView == null &&
+            (activeTab.modeHomeUrl == HOME_URL || activeTab.modeHomeUrl == YOUTUBE_URL) &&
+            !activeTab.url.contains("/watch") &&
+            !activeTab.url.contains("/shorts")
+        if (show) {
+            val dp = resources.displayMetrics.density
+            val endMarginDp = if (activeTab.modeHomeUrl == HOME_URL) 96 else 84
+            (btn.layoutParams as? FrameLayout.LayoutParams)?.let { lp ->
+                if (lp.marginEnd != (endMarginDp * dp).toInt()) {
+                    lp.marginEnd = (endMarginDp * dp).toInt()
+                    btn.layoutParams = lp
+                }
             }
+            btn.setColorFilter(if (active) Color.parseColor("#10B981") else Color.WHITE)
+            btn.visibility = View.VISIBLE
+            val parent = btn.parent as? ViewGroup
+            val hcIdx = parent?.indexOfChild(homeChooserContainer) ?: -1
+            if (parent != null && hcIdx > 0 && parent.indexOfChild(btn) < hcIdx - 1) {
+                btn.bringToFront()
+                homeChooserContainer.bringToFront()
+                tabSwitcherOverlay.bringToFront()
+            }
+        } else {
+            btn.visibility = View.GONE
         }
     }
 
@@ -936,6 +988,7 @@ class BrowserActivity : AppCompatActivity() {
         toolbar.visibility = View.GONE
         ytMiniTab?.webView?.visibility = View.VISIBLE
         ytMiniPlayerCard?.visibility = View.GONE
+        updateTimerButtonsUi()
         homeChooserContainer.visibility = View.VISIBLE
         val browserTabCount = tabs.count { it.modeHomeUrl == null && it.url.isNotBlank() }
         if (browserTabCount > 0) {
@@ -1139,6 +1192,7 @@ class BrowserActivity : AppCompatActivity() {
                 ShieldsBlocker.resetCount()
                 tab.url = url ?: ""
                 updateLastYtBrowseUrl(tab, url)
+                if (tab == activeTab) updateTimerButtonsUi()
                 if (tab == activeTab && tab.modeHomeUrl == YOUTUBE_URL && ytMiniTab != null &&
                     (url?.contains("/watch") == true || url?.contains("/shorts/") == true)
                 ) {
@@ -1159,6 +1213,7 @@ class BrowserActivity : AppCompatActivity() {
                 if (!url.isNullOrBlank()) {
                     tab.url = url
                     updateLastYtBrowseUrl(tab, url)
+                    if (tab == activeTab) updateTimerButtonsUi()
                     if (tab == activeTab && tab.modeHomeUrl == YOUTUBE_URL && ytMiniTab != null &&
                         (url.contains("/watch") || url.contains("/shorts/"))
                     ) {
@@ -1175,6 +1230,7 @@ class BrowserActivity : AppCompatActivity() {
                         urlBar.setText(url)
                     }
                     injectMediaSessionObserver()
+                    updateTimerButtonsUi()
                 }
                 injectBackgroundAndAdBlockScripts(tab)
                 if (!tab.isPrivate) {
@@ -2222,6 +2278,7 @@ class BrowserActivity : AppCompatActivity() {
             ytMiniTab?.webView?.visibility = View.GONE
             ytMiniPlayerCard?.visibility = View.GONE
         }
+        updateTimerButtonsUi()
     }
 
     private var ytMiniTab: BrowserTab? = null
@@ -2834,6 +2891,7 @@ class BrowserActivity : AppCompatActivity() {
         webView.clearHistory()
         webView.loadUrl(url)
         updateTabBadge()
+        updateTimerButtonsUi()
     }
 
     override fun onResume() {
@@ -3363,42 +3421,7 @@ class BrowserActivity : AppCompatActivity() {
                     });
                   }
                   if (location.hostname.indexOf('youtube.com') === -1) return;
-                  window.__meloxSetTimerActive = function(on) {
-                    window.__meloxTimerActive = !!on;
-                    var b = document.getElementById('__melox_timer_btn');
-                    if (b) b.style.color = on ? '#10B981' : '#FFFFFF';
-                  };
-                  if (typeof window.__meloxTimerActive === 'undefined') {
-                    window.__meloxTimerActive = ${if (sleepTimerEndAtMs > System.currentTimeMillis()) "true" else "false"};
-                  }
-                  function ensureTimerBtn(searchSel, containerSel) {
-                    try {
-                      if (document.getElementById('__melox_timer_btn')) return;
-                      var searchEl = document.querySelector(searchSel);
-                      var parent = (searchEl && searchEl.parentNode) || document.querySelector(containerSel);
-                      if (!parent) return;
-                      var btn = document.createElement('button');
-                      btn.id = '__melox_timer_btn';
-                      btn.type = 'button';
-                      btn.setAttribute('aria-label', 'Sleep Timer');
-                      btn.style.cssText = 'display:inline-flex;align-items:center;justify-content:center;width:36px;height:36px;border-radius:50%;border:none;background:transparent;padding:0;margin:0 4px 0 0;cursor:pointer;flex-shrink:0;color:' + (window.__meloxTimerActive ? '#10B981' : '#FFFFFF') + ';';
-                      btn.innerHTML = '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l2.5 1.5"/><path d="M9 2h6"/><path d="M12 2v3"/></svg>';
-                      btn.addEventListener('click', function(ev) {
-                        ev.preventDefault();
-                        ev.stopPropagation();
-                        if (window.MeloxMedia && window.MeloxMedia.openSleepTimer) {
-                          window.MeloxMedia.openSleepTimer();
-                        }
-                      });
-                      if (searchEl && searchEl.parentNode === parent) {
-                        parent.insertBefore(btn, searchEl);
-                      } else {
-                        parent.insertBefore(btn, parent.firstChild);
-                      }
-                    } catch (_) {}
-                  }
                   if (location.hostname === 'music.youtube.com') {
-                    ensureTimerBtn('ytmusic-nav-bar .right-content ytmusic-search-box, ytmusic-nav-bar .right-content button[aria-label*="Search" i], ytmusic-nav-bar .right-content tp-yt-paper-icon-button, ytmusic-nav-bar .right-content .search-icon, ytmusic-nav-bar ytmusic-search-box', 'ytmusic-nav-bar .right-content');
                     document.querySelectorAll('ytmusic-av-toggle button, ytmusic-av-toggle [role="tab"], ytmusic-av-toggle .av-toggle-button, ytmusic-av-toggle > div').forEach(function(el) {
                       var txt = (el.textContent || '').trim().toLowerCase();
                       var lbl = (el.getAttribute('aria-label') || '').trim().toLowerCase();
@@ -3429,9 +3452,6 @@ class BrowserActivity : AppCompatActivity() {
                     return;
                   }
                   var isWatch = location.pathname.indexOf('/watch') === 0 || location.pathname.indexOf('/shorts') === 0;
-                  if (!isWatch) {
-                    ensureTimerBtn('ytm-mobile-topbar-renderer button[aria-label*="Search" i], ytm-mobile-topbar-renderer .topbar-menu-button-avatar-button, ytm-mobile-topbar-renderer ytm-search-box', 'ytm-mobile-topbar-renderer .mobile-topbar-header-content, ytm-mobile-topbar-renderer');
-                  }
                   document.querySelectorAll('ytm-mobile-topbar-renderer, #header-bar, header.mobile-topbar-header, ytm-header-bar, ytd-masthead').forEach(function(tb) {
                     if (isWatch) {
                       tb.style.setProperty('display', 'none', 'important');
