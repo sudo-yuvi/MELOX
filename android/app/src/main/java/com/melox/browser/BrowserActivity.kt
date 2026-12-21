@@ -459,42 +459,200 @@ class BrowserActivity : AppCompatActivity() {
         Toast.makeText(this, "Sleep timer finished — music stopped", Toast.LENGTH_SHORT).show()
     }
 
-    private fun showSleepTimerPickerDialog() {
-        val options = arrayOf("Off", "15 minutes", "30 minutes", "45 minutes", "1 hour", "Custom...")
-        val mins = intArrayOf(0, 15, 30, 45, 60, -1)
-        AlertDialog.Builder(this)
-            .setTitle("Sleep Timer")
-            .setItems(options) { _, which ->
-                val chosen = mins[which]
-                if (chosen == 0) {
-                    cancelSleepTimer()
-                    Toast.makeText(this, "Sleep timer off", Toast.LENGTH_SHORT).show()
-                } else if (chosen > 0) {
-                    scheduleSleepTimer(chosen)
-                    Toast.makeText(this, "Sleep timer set: $chosen min", Toast.LENGTH_SHORT).show()
+    private fun showCustomSleepTimerDialog(onSet: (Int) -> Unit) {
+        val dp = resources.displayMetrics.density
+        val pad = (20 * dp).toInt()
+        val card = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(pad, (18 * dp).toInt(), pad, (16 * dp).toInt())
+            background = android.graphics.drawable.GradientDrawable().apply {
+                cornerRadius = 20 * dp
+                setColor(Color.parseColor("#111116"))
+                setStroke((1 * dp).toInt(), Color.parseColor("#27272A"))
+            }
+        }
+        val tag = TextView(this).apply {
+            text = "SLEEP TIMER"
+            setTextColor(Color.parseColor("#10B981"))
+            textSize = 10.5f
+            letterSpacing = 0.1f
+            setTypeface(typeface, android.graphics.Typeface.BOLD)
+        }
+        val hdr = TextView(this).apply {
+            text = "Set custom minutes"
+            setTextColor(Color.parseColor("#F4F4F5"))
+            textSize = 17f
+            setTypeface(typeface, android.graphics.Typeface.BOLD)
+            setPadding(0, (4 * dp).toInt(), 0, (12 * dp).toInt())
+        }
+        val input = android.widget.EditText(this).apply {
+            inputType = android.text.InputType.TYPE_CLASS_NUMBER
+            hint = "Enter minutes (e.g. 20)"
+            setTextColor(Color.parseColor("#F4F4F5"))
+            setHintTextColor(Color.parseColor("#71717A"))
+            textSize = 14.5f
+            setPadding((14 * dp).toInt(), (12 * dp).toInt(), (14 * dp).toInt(), (12 * dp).toInt())
+            background = android.graphics.drawable.GradientDrawable().apply {
+                cornerRadius = 12 * dp
+                setColor(Color.parseColor("#18181F"))
+                setStroke((1 * dp).toInt(), Color.parseColor("#27272A"))
+            }
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply {
+                bottomMargin = (14 * dp).toInt()
+            }
+        }
+        val btnRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.END
+        }
+        val dlg = AlertDialog.Builder(this)
+            .setView(card)
+            .setCancelable(true)
+            .create()
+        dlg.window?.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+
+        val btnCancel = TextView(this).apply {
+            text = "Cancel"
+            setTextColor(Color.parseColor("#A1A1AA"))
+            textSize = 13.5f
+            setTypeface(typeface, android.graphics.Typeface.BOLD)
+            setPadding((16 * dp).toInt(), (10 * dp).toInt(), (16 * dp).toInt(), (10 * dp).toInt())
+            setOnClickListener { dlg.dismiss() }
+        }
+        val btnSet = Button(this).apply {
+            text = "Set Timer"
+            isAllCaps = false
+            setTextColor(Color.parseColor("#09090B"))
+            textSize = 13.5f
+            setTypeface(typeface, android.graphics.Typeface.BOLD)
+            background = android.graphics.drawable.GradientDrawable().apply {
+                cornerRadius = 11 * dp
+                setColor(Color.parseColor("#10B981"))
+            }
+            setPadding((18 * dp).toInt(), 0, (18 * dp).toInt(), 0)
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                (38 * dp).toInt()
+            )
+            setOnClickListener {
+                val custom = input.text.toString().trim().toIntOrNull()
+                if (custom != null && custom > 0) {
+                    dlg.dismiss()
+                    onSet(custom)
                 } else {
-                    val input = android.widget.EditText(this).apply {
-                        inputType = android.text.InputType.TYPE_CLASS_NUMBER
-                        hint = "Minutes (e.g. 20)"
-                    }
-                    AlertDialog.Builder(this)
-                        .setTitle("Custom Sleep Timer")
-                        .setMessage("Enter minutes before music auto-stops:")
-                        .setView(input)
-                        .setPositiveButton("Set") { _, _ ->
-                            val custom = input.text.toString().trim().toIntOrNull()
-                            if (custom != null && custom > 0) {
-                                scheduleSleepTimer(custom)
-                                Toast.makeText(this, "Sleep timer set: $custom min", Toast.LENGTH_SHORT).show()
-                            } else {
-                                Toast.makeText(this, "Enter valid minutes", Toast.LENGTH_SHORT).show()
-                            }
-                        }
-                        .setNegativeButton("Cancel", null)
-                        .show()
+                    Toast.makeText(this@BrowserActivity, "Enter valid minutes", Toast.LENGTH_SHORT).show()
                 }
             }
-            .show()
+        }
+        btnRow.addView(btnCancel)
+        btnRow.addView(btnSet)
+        card.addView(tag)
+        card.addView(hdr)
+        card.addView(input)
+        card.addView(btnRow)
+        dlg.show()
+    }
+
+    private fun showSleepTimerPickerDialog() {
+        val dp = resources.displayMetrics.density
+        val pad = (20 * dp).toInt()
+        val card = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(pad, (16 * dp).toInt(), pad, (16 * dp).toInt())
+            background = android.graphics.drawable.GradientDrawable().apply {
+                cornerRadius = 20 * dp
+                setColor(Color.parseColor("#111116"))
+                setStroke((1 * dp).toInt(), Color.parseColor("#27272A"))
+            }
+        }
+        val tag = TextView(this).apply {
+            text = "SLEEP TIMER"
+            setTextColor(Color.parseColor("#10B981"))
+            textSize = 10.5f
+            letterSpacing = 0.1f
+            setTypeface(typeface, android.graphics.Typeface.BOLD)
+        }
+        val hdr = TextView(this).apply {
+            text = "Auto-stop playback"
+            setTextColor(Color.parseColor("#F4F4F5"))
+            textSize = 17f
+            setTypeface(typeface, android.graphics.Typeface.BOLD)
+            setPadding(0, (4 * dp).toInt(), 0, (12 * dp).toInt())
+        }
+        val dlg = AlertDialog.Builder(this)
+            .setView(card)
+            .setCancelable(true)
+            .create()
+        dlg.window?.apply {
+            setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+            setGravity(Gravity.BOTTOM)
+            attributes = attributes.apply { y = (16 * dp).toInt() }
+        }
+        val scroll = android.widget.HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = (10 * dp).toInt() }
+        }
+        val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        val activeMins = if (sleepTimerEndAtMs > System.currentTimeMillis()) {
+            maxOf(1, ((sleepTimerEndAtMs - System.currentTimeMillis() + 59_999L) / 60_000L).toInt())
+        } else 0
+        val presets = listOf(0 to "Off", 15 to "15m", 30 to "30m", 45 to "45m", 60 to "1h", -1 to "Custom")
+        for ((mins, label) in presets) {
+            val isActive = mins == activeMins
+            val chip = TextView(this).apply {
+                text = label
+                textSize = 12.5f
+                setTypeface(typeface, android.graphics.Typeface.BOLD)
+                setTextColor(if (isActive) Color.parseColor("#09090B") else Color.parseColor("#E4E4E7"))
+                setPadding((14 * dp).toInt(), (8 * dp).toInt(), (14 * dp).toInt(), (8 * dp).toInt())
+                background = android.graphics.drawable.GradientDrawable().apply {
+                    cornerRadius = 999 * dp
+                    setColor(if (isActive) Color.parseColor("#10B981") else Color.parseColor("#18181F"))
+                    if (!isActive) setStroke((1 * dp).toInt(), Color.parseColor("#27272A"))
+                }
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply { marginEnd = (8 * dp).toInt() }
+                setOnClickListener {
+                    dlg.dismiss()
+                    if (mins == 0) {
+                        cancelSleepTimer()
+                        Toast.makeText(this@BrowserActivity, "Sleep timer off", Toast.LENGTH_SHORT).show()
+                    } else if (mins > 0) {
+                        scheduleSleepTimer(mins)
+                        Toast.makeText(this@BrowserActivity, "Sleep timer set: $mins min", Toast.LENGTH_SHORT).show()
+                    } else {
+                        showCustomSleepTimerDialog { custom ->
+                            scheduleSleepTimer(custom)
+                            Toast.makeText(this@BrowserActivity, "Sleep timer set: $custom min", Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                }
+            }
+            row.addView(chip)
+        }
+        scroll.addView(row)
+        val btnClose = TextView(this).apply {
+            text = "Close"
+            gravity = Gravity.CENTER
+            setTextColor(Color.parseColor("#9CA3AF"))
+            textSize = 13.5f
+            setTypeface(typeface, android.graphics.Typeface.BOLD)
+            setPadding(0, (8 * dp).toInt(), 0, (4 * dp).toInt())
+            setOnClickListener { dlg.dismiss() }
+        }
+        card.addView(tag)
+        card.addView(hdr)
+        card.addView(scroll)
+        card.addView(btnClose)
+        dlg.show()
     }
 
     private fun promptLeaveMediaToHome(appLabel: String) {
@@ -502,7 +660,7 @@ class BrowserActivity : AppCompatActivity() {
         val pad = (22 * dp).toInt()
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(pad, (16 * dp).toInt(), pad, (18 * dp).toInt())
+            setPadding(pad, (14 * dp).toInt(), pad, (16 * dp).toInt())
             background = android.graphics.drawable.GradientDrawable().apply {
                 cornerRadius = 22 * dp
                 setColor(Color.parseColor("#111116"))
@@ -515,30 +673,29 @@ class BrowserActivity : AppCompatActivity() {
                 cornerRadius = 3 * dp
                 setColor(Color.parseColor("#3F3F46"))
             }
-            layoutParams = LinearLayout.LayoutParams((40 * dp).toInt(), (4 * dp).toInt()).apply {
+            layoutParams = LinearLayout.LayoutParams((36 * dp).toInt(), (4 * dp).toInt()).apply {
                 gravity = Gravity.CENTER_HORIZONTAL
                 bottomMargin = (14 * dp).toInt()
             }
         }
         val badge = TextView(this).apply {
-            text = "🎧  BACKGROUND AUDIO"
+            text = "BACKGROUND PLAYBACK"
             setTextColor(Color.parseColor("#10B981"))
-            textSize = 11f
-            letterSpacing = 0.08f
+            textSize = 10.5f
+            letterSpacing = 0.1f
             setTypeface(typeface, android.graphics.Typeface.BOLD)
         }
         val title = TextView(this).apply {
             text = "Leave $appLabel?"
-            setTextColor(Color.WHITE)
+            setTextColor(Color.parseColor("#F4F4F5"))
             textSize = 19f
             setTypeface(typeface, android.graphics.Typeface.BOLD)
-            setPadding(0, (4 * dp).toInt(), 0, (4 * dp).toInt())
+            setPadding(0, (3 * dp).toInt(), 0, (3 * dp).toInt())
         }
         val msg = TextView(this).apply {
-            text = "Keep your music playing in the background while browsing, or stop playback completely."
+            text = "Keep audio running in background or stop playback."
             setTextColor(Color.parseColor("#A1A1AA"))
             textSize = 13f
-            setLineSpacing(3f * dp, 1.0f)
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT
@@ -555,20 +712,14 @@ class BrowserActivity : AppCompatActivity() {
             maxOf(1, ((sleepTimerEndAtMs - System.currentTimeMillis() + 59_999L) / 60_000L).toInt())
         } else 0
 
-        val timerLabel = TextView(this).apply {
-            text = "⏱  Sleep Timer (auto-stop music)"
-            setTextColor(Color.parseColor("#D4D4D8"))
-            textSize = 12f
-            setTypeface(typeface, android.graphics.Typeface.BOLD)
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply {
-                bottomMargin = (8 * dp).toInt()
+        val timerBox = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding((12 * dp).toInt(), (10 * dp).toInt(), (12 * dp).toInt(), (10 * dp).toInt())
+            background = android.graphics.drawable.GradientDrawable().apply {
+                cornerRadius = 14 * dp
+                setColor(Color.parseColor("#18181F"))
+                setStroke((1 * dp).toInt(), Color.parseColor("#27272A"))
             }
-        }
-        val timerScroll = android.widget.HorizontalScrollView(this).apply {
-            isHorizontalScrollBarEnabled = false
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT
@@ -576,12 +727,41 @@ class BrowserActivity : AppCompatActivity() {
                 bottomMargin = (14 * dp).toInt()
             }
         }
+        val timerHdrRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply {
+                bottomMargin = (9 * dp).toInt()
+            }
+        }
+        val timerLabel = TextView(this).apply {
+            text = "Sleep Timer"
+            setTextColor(Color.parseColor("#E4E4E7"))
+            textSize = 12.5f
+            setTypeface(typeface, android.graphics.Typeface.BOLD)
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        val timerStatus = TextView(this).apply {
+            text = if (selectedMinutes > 0) "${selectedMinutes}m" else "Off"
+            setTextColor(if (selectedMinutes > 0) Color.parseColor("#10B981") else Color.parseColor("#71717A"))
+            textSize = 12f
+            setTypeface(typeface, android.graphics.Typeface.BOLD)
+        }
+        timerHdrRow.addView(timerLabel)
+        timerHdrRow.addView(timerStatus)
+
+        val timerScroll = android.widget.HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+        }
         val timerRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
         }
         timerScroll.addView(timerRow)
-        root.addView(timerLabel)
-        root.addView(timerScroll)
+        timerBox.addView(timerHdrRow)
+        timerBox.addView(timerScroll)
+        root.addView(timerBox)
 
         val dialog = AlertDialog.Builder(this)
             .setView(root)
@@ -596,7 +776,7 @@ class BrowserActivity : AppCompatActivity() {
         }
 
         val btnPlayWithHome = Button(this).apply {
-            text = if (selectedMinutes > 0) "▶  Play with Home (${selectedMinutes}m)" else "▶  Play with Home"
+            text = if (selectedMinutes > 0) "Play with Home (${selectedMinutes}m)" else "Play with Home"
             isAllCaps = false
             setTextColor(Color.parseColor("#09090B"))
             background = android.graphics.drawable.GradientDrawable().apply {
@@ -607,9 +787,9 @@ class BrowserActivity : AppCompatActivity() {
             setTypeface(typeface, android.graphics.Typeface.BOLD)
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
-                (48 * dp).toInt()
+                (46 * dp).toInt()
             ).apply {
-                bottomMargin = (10 * dp).toInt()
+                bottomMargin = (9 * dp).toInt()
             }
             setOnClickListener {
                 if (selectedMinutes > 0) {
@@ -630,51 +810,36 @@ class BrowserActivity : AppCompatActivity() {
             for ((mins, tv) in chipViews) {
                 val active = (mins == selectedMinutes) || (mins == -1 && isCustomActive)
                 tv.text = if (mins == -1 && isCustomActive) "${selectedMinutes}m" else timerPresets.first { it.first == mins }.second
-                tv.setTextColor(if (active) Color.parseColor("#09090B") else Color.parseColor("#E4E4E7"))
+                tv.setTextColor(if (active) Color.parseColor("#09090B") else Color.parseColor("#D4D4D8"))
                 tv.background = android.graphics.drawable.GradientDrawable().apply {
                     cornerRadius = 999 * dp
-                    setColor(if (active) Color.parseColor("#10B981") else Color.parseColor("#1C1C24"))
-                    if (!active) setStroke((1 * dp).toInt(), Color.parseColor("#2E2E38"))
+                    setColor(if (active) Color.parseColor("#10B981") else Color.parseColor("#111116"))
+                    if (!active) setStroke((1 * dp).toInt(), Color.parseColor("#27272A"))
                 }
             }
-            btnPlayWithHome.text = if (selectedMinutes > 0) "▶  Play with Home (${selectedMinutes}m)" else "▶  Play with Home"
+            timerStatus.text = if (selectedMinutes > 0) "Auto-off in ${selectedMinutes}m" else "Off"
+            timerStatus.setTextColor(if (selectedMinutes > 0) Color.parseColor("#10B981") else Color.parseColor("#71717A"))
+            btnPlayWithHome.text = if (selectedMinutes > 0) "Play with Home (${selectedMinutes}m)" else "Play with Home"
         }
 
         for ((mins, label) in timerPresets) {
             val chip = TextView(this).apply {
                 text = label
-                textSize = 12.5f
+                textSize = 12f
                 setTypeface(typeface, android.graphics.Typeface.BOLD)
-                setPadding((14 * dp).toInt(), (7 * dp).toInt(), (14 * dp).toInt(), (7 * dp).toInt())
+                setPadding((13 * dp).toInt(), (6 * dp).toInt(), (13 * dp).toInt(), (6 * dp).toInt())
                 layoutParams = LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.WRAP_CONTENT,
                     ViewGroup.LayoutParams.WRAP_CONTENT
                 ).apply {
-                    marginEnd = (8 * dp).toInt()
+                    marginEnd = (7 * dp).toInt()
                 }
                 setOnClickListener {
                     if (mins == -1) {
-                        val input = android.widget.EditText(this@BrowserActivity).apply {
-                            inputType = android.text.InputType.TYPE_CLASS_NUMBER
-                            hint = "Minutes (e.g. 20)"
-                            setTextColor(Color.WHITE)
-                            setHintTextColor(Color.parseColor("#71717A"))
+                        showCustomSleepTimerDialog { custom ->
+                            selectedMinutes = custom
+                            refreshTimerChips()
                         }
-                        AlertDialog.Builder(this@BrowserActivity)
-                            .setTitle("Custom Sleep Timer")
-                            .setMessage("Enter minutes before music auto-stops:")
-                            .setView(input)
-                            .setPositiveButton("Set") { _, _ ->
-                                val custom = input.text.toString().trim().toIntOrNull()
-                                if (custom != null && custom > 0) {
-                                    selectedMinutes = custom
-                                    refreshTimerChips()
-                                } else {
-                                    Toast.makeText(this@BrowserActivity, "Enter valid minutes", Toast.LENGTH_SHORT).show()
-                                }
-                            }
-                            .setNegativeButton("Cancel", null)
-                            .show()
                     } else {
                         selectedMinutes = mins
                         refreshTimerChips()
@@ -687,13 +852,13 @@ class BrowserActivity : AppCompatActivity() {
         refreshTimerChips()
 
         val btnCompleteLeave = Button(this).apply {
-            text = "⏹  Completely Leave"
+            text = "Stop & Leave"
             isAllCaps = false
             setTextColor(Color.parseColor("#FCA5A5"))
             background = android.graphics.drawable.GradientDrawable().apply {
                 cornerRadius = 14 * dp
-                setColor(Color.parseColor("#1C1418"))
-                setStroke((1 * dp).toInt(), Color.parseColor("#451A22"))
+                setColor(Color.parseColor("#1A1316"))
+                setStroke((1 * dp).toInt(), Color.parseColor("#3F1D24"))
             }
             textSize = 14f
             setTypeface(typeface, android.graphics.Typeface.BOLD)
