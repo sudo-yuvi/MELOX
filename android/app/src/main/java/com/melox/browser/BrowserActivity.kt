@@ -237,7 +237,11 @@ class BrowserActivity : AppCompatActivity() {
         }
         findViewById<View>(R.id.btnSwitcherHome).setOnClickListener {
             tabSwitcherOverlay.visibility = View.GONE
-            showHomeChooser()
+            if (tabs.isNotEmpty() && (activeTab.modeHomeUrl == HOME_URL || activeTab.modeHomeUrl == YOUTUBE_URL)) {
+                promptLeaveMediaToHome(if (activeTab.modeHomeUrl == HOME_URL) "YT Music" else "YouTube")
+            } else {
+                showHomeChooser()
+            }
         }
 
         urlBar.setOnEditorActionListener { _, actionId, event ->
@@ -411,6 +415,88 @@ class BrowserActivity : AppCompatActivity() {
         }
     }
 
+    private val sleepTimerHandler = android.os.Handler(android.os.Looper.getMainLooper())
+    private var sleepTimerRunnable: Runnable? = null
+    private var sleepTimerEndAtMs: Long = 0L
+
+    private fun cancelSleepTimer() {
+        sleepTimerRunnable?.let { sleepTimerHandler.removeCallbacks(it) }
+        sleepTimerRunnable = null
+        sleepTimerEndAtMs = 0L
+    }
+
+    private fun scheduleSleepTimer(minutes: Int) {
+        cancelSleepTimer()
+        if (minutes <= 0) return
+        val delayMs = minutes * 60_000L
+        sleepTimerEndAtMs = System.currentTimeMillis() + delayMs
+        val r = Runnable {
+            sleepTimerRunnable = null
+            sleepTimerEndAtMs = 0L
+            stopAllMediaPlaybackByTimer()
+        }
+        sleepTimerRunnable = r
+        sleepTimerHandler.postDelayed(r, delayMs)
+    }
+
+    private fun stopAllMediaPlaybackByTimer() {
+        if (isFinishing || isDestroyed) return
+        closeYtMiniPlayer()
+        destroyYtBrowseTab()
+        tabs.forEach { t ->
+            try {
+                t.webView.evaluateJavascript(
+                    "document.querySelectorAll('audio,video').forEach(function(m){ m.pause(); });",
+                    null
+                )
+            } catch (_: Exception) {}
+        }
+        try {
+            startService(Intent(this, PlaybackService::class.java).apply {
+                action = PlaybackService.ACTION_STOP
+            })
+        } catch (_: Exception) {}
+        Toast.makeText(this, "Sleep timer finished — music stopped", Toast.LENGTH_SHORT).show()
+    }
+
+    private fun showSleepTimerPickerDialog() {
+        val options = arrayOf("Off", "15 minutes", "30 minutes", "45 minutes", "1 hour", "Custom...")
+        val mins = intArrayOf(0, 15, 30, 45, 60, -1)
+        AlertDialog.Builder(this)
+            .setTitle("Sleep Timer")
+            .setItems(options) { _, which ->
+                val chosen = mins[which]
+                if (chosen == 0) {
+                    cancelSleepTimer()
+                    Toast.makeText(this, "Sleep timer off", Toast.LENGTH_SHORT).show()
+                } else if (chosen > 0) {
+                    scheduleSleepTimer(chosen)
+                    Toast.makeText(this, "Sleep timer set: $chosen min", Toast.LENGTH_SHORT).show()
+                } else {
+                    val input = android.widget.EditText(this).apply {
+                        inputType = android.text.InputType.TYPE_CLASS_NUMBER
+                        hint = "Minutes (e.g. 20)"
+                    }
+                    AlertDialog.Builder(this)
+                        .setTitle("Custom Sleep Timer")
+                        .setMessage("Enter minutes before music auto-stops:")
+                        .setView(input)
+                        .setPositiveButton("Set") { _, _ ->
+                            val custom = input.text.toString().trim().toIntOrNull()
+                            if (custom != null && custom > 0) {
+                                scheduleSleepTimer(custom)
+                                Toast.makeText(this, "Sleep timer set: $custom min", Toast.LENGTH_SHORT).show()
+                            } else {
+                                Toast.makeText(this, "Enter valid minutes", Toast.LENGTH_SHORT).show()
+                            }
+                        }
+                        .setNegativeButton("Cancel", null)
+                        .show()
+                }
+            }
+            .show()
+    }
+
     private fun promptLeaveMediaToHome(appLabel: String) {
         val dp = resources.displayMetrics.density
         val pad = (22 * dp).toInt()
@@ -457,13 +543,45 @@ class BrowserActivity : AppCompatActivity() {
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT
             ).apply {
-                bottomMargin = (18 * dp).toInt()
+                bottomMargin = (14 * dp).toInt()
             }
         }
         root.addView(handle)
         root.addView(badge)
         root.addView(title)
         root.addView(msg)
+
+        var selectedMinutes = if (sleepTimerEndAtMs > System.currentTimeMillis()) {
+            maxOf(1, ((sleepTimerEndAtMs - System.currentTimeMillis() + 59_999L) / 60_000L).toInt())
+        } else 0
+
+        val timerLabel = TextView(this).apply {
+            text = "⏱  Sleep Timer (auto-stop music)"
+            setTextColor(Color.parseColor("#D4D4D8"))
+            textSize = 12f
+            setTypeface(typeface, android.graphics.Typeface.BOLD)
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply {
+                bottomMargin = (8 * dp).toInt()
+            }
+        }
+        val timerScroll = android.widget.HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply {
+                bottomMargin = (14 * dp).toInt()
+            }
+        }
+        val timerRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+        }
+        timerScroll.addView(timerRow)
+        root.addView(timerLabel)
+        root.addView(timerScroll)
 
         val dialog = AlertDialog.Builder(this)
             .setView(root)
@@ -478,7 +596,7 @@ class BrowserActivity : AppCompatActivity() {
         }
 
         val btnPlayWithHome = Button(this).apply {
-            text = "▶  Play with Home"
+            text = if (selectedMinutes > 0) "▶  Play with Home (${selectedMinutes}m)" else "▶  Play with Home"
             isAllCaps = false
             setTextColor(Color.parseColor("#09090B"))
             background = android.graphics.drawable.GradientDrawable().apply {
@@ -494,10 +612,79 @@ class BrowserActivity : AppCompatActivity() {
                 bottomMargin = (10 * dp).toInt()
             }
             setOnClickListener {
+                if (selectedMinutes > 0) {
+                    scheduleSleepTimer(selectedMinutes)
+                    Toast.makeText(this@BrowserActivity, "Sleep timer set: $selectedMinutes min", Toast.LENGTH_SHORT).show()
+                } else {
+                    cancelSleepTimer()
+                }
                 dialog.dismiss()
                 showHomeChooser()
             }
         }
+
+        val timerPresets = listOf(0 to "Off", 15 to "15m", 30 to "30m", 45 to "45m", 60 to "1h", -1 to "Custom")
+        val chipViews = mutableListOf<Pair<Int, TextView>>()
+        fun refreshTimerChips() {
+            val isCustomActive = selectedMinutes > 0 && timerPresets.none { it.first == selectedMinutes }
+            for ((mins, tv) in chipViews) {
+                val active = (mins == selectedMinutes) || (mins == -1 && isCustomActive)
+                tv.text = if (mins == -1 && isCustomActive) "${selectedMinutes}m" else timerPresets.first { it.first == mins }.second
+                tv.setTextColor(if (active) Color.parseColor("#09090B") else Color.parseColor("#E4E4E7"))
+                tv.background = android.graphics.drawable.GradientDrawable().apply {
+                    cornerRadius = 999 * dp
+                    setColor(if (active) Color.parseColor("#10B981") else Color.parseColor("#1C1C24"))
+                    if (!active) setStroke((1 * dp).toInt(), Color.parseColor("#2E2E38"))
+                }
+            }
+            btnPlayWithHome.text = if (selectedMinutes > 0) "▶  Play with Home (${selectedMinutes}m)" else "▶  Play with Home"
+        }
+
+        for ((mins, label) in timerPresets) {
+            val chip = TextView(this).apply {
+                text = label
+                textSize = 12.5f
+                setTypeface(typeface, android.graphics.Typeface.BOLD)
+                setPadding((14 * dp).toInt(), (7 * dp).toInt(), (14 * dp).toInt(), (7 * dp).toInt())
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply {
+                    marginEnd = (8 * dp).toInt()
+                }
+                setOnClickListener {
+                    if (mins == -1) {
+                        val input = android.widget.EditText(this@BrowserActivity).apply {
+                            inputType = android.text.InputType.TYPE_CLASS_NUMBER
+                            hint = "Minutes (e.g. 20)"
+                            setTextColor(Color.WHITE)
+                            setHintTextColor(Color.parseColor("#71717A"))
+                        }
+                        AlertDialog.Builder(this@BrowserActivity)
+                            .setTitle("Custom Sleep Timer")
+                            .setMessage("Enter minutes before music auto-stops:")
+                            .setView(input)
+                            .setPositiveButton("Set") { _, _ ->
+                                val custom = input.text.toString().trim().toIntOrNull()
+                                if (custom != null && custom > 0) {
+                                    selectedMinutes = custom
+                                    refreshTimerChips()
+                                } else {
+                                    Toast.makeText(this@BrowserActivity, "Enter valid minutes", Toast.LENGTH_SHORT).show()
+                                }
+                            }
+                            .setNegativeButton("Cancel", null)
+                            .show()
+                    } else {
+                        selectedMinutes = mins
+                        refreshTimerChips()
+                    }
+                }
+            }
+            chipViews.add(mins to chip)
+            timerRow.addView(chip)
+        }
+        refreshTimerChips()
 
         val btnCompleteLeave = Button(this).apply {
             text = "⏹  Completely Leave"
@@ -517,6 +704,7 @@ class BrowserActivity : AppCompatActivity() {
                 bottomMargin = (8 * dp).toInt()
             }
             setOnClickListener {
+                cancelSleepTimer()
                 dialog.dismiss()
                 if (activeTab.modeHomeUrl == YOUTUBE_URL) {
                     closeYtMiniPlayer()
@@ -1257,6 +1445,26 @@ class BrowserActivity : AppCompatActivity() {
                 }
             }
         }
+        val timerBtn = TextView(this).apply {
+            text = "⏱"
+            gravity = Gravity.CENTER
+            setTextColor(Color.WHITE)
+            textSize = 13f
+            background = android.graphics.drawable.GradientDrawable().apply {
+                shape = android.graphics.drawable.GradientDrawable.OVAL
+                setColor(Color.parseColor("#B3000000"))
+            }
+            layoutParams = FrameLayout.LayoutParams(
+                (30 * dp).toInt(),
+                (30 * dp).toInt(),
+                Gravity.TOP or Gravity.CENTER_HORIZONTAL
+            ).apply {
+                topMargin = (6 * dp).toInt()
+            }
+            setOnClickListener {
+                showSleepTimerPickerDialog()
+            }
+        }
         val closeBtn = TextView(this).apply {
             text = "✕"
             textSize = 20f
@@ -1967,6 +2175,26 @@ class BrowserActivity : AppCompatActivity() {
                 mini.webView.evaluateJavascript(js, null)
             }
         }
+        val timerBtn = TextView(this).apply {
+            text = "⏱"
+            gravity = Gravity.CENTER
+            setTextColor(Color.WHITE)
+            textSize = 13f
+            background = android.graphics.drawable.GradientDrawable().apply {
+                shape = android.graphics.drawable.GradientDrawable.OVAL
+                setColor(Color.parseColor("#B3000000"))
+            }
+            layoutParams = FrameLayout.LayoutParams(
+                (30 * dp).toInt(),
+                (30 * dp).toInt(),
+                Gravity.TOP or Gravity.CENTER_HORIZONTAL
+            ).apply {
+                topMargin = (6 * dp).toInt()
+            }
+            setOnClickListener {
+                showSleepTimerPickerDialog()
+            }
+        }
         val closeBtn = TextView(this).apply {
             text = "✕"
             gravity = Gravity.CENTER
@@ -1988,6 +2216,7 @@ class BrowserActivity : AppCompatActivity() {
         }
         card.addView(tapOverlay)
         card.addView(playPauseBtn)
+        card.addView(timerBtn)
         card.addView(closeBtn)
         webContainer.addView(card)
         ytMiniPlayerCard = card

@@ -21,7 +21,7 @@ object DonationDialogHelper {
     private const val KEY_LAST_SHOWN = "last_shown_ts"
 
     private const val ONE_DAY_MS = 24L * 60L * 60L * 1000L
-    private const val ONE_WEEK_MS = 7L * 24L * 60L * 60L * 1000L
+    private const val ONE_MONTH_MS = 30L * 24L * 60L * 60L * 1000L
 
     private const val UPI_ID = "mryuvi83@nyes"
     private const val PAYEE_NAME = "Yuvraj Singh"
@@ -42,7 +42,7 @@ object DonationDialogHelper {
         val shouldShow = if (lastShown == 0L) {
             now - firstLaunch >= ONE_DAY_MS
         } else {
-            now - lastShown >= ONE_WEEK_MS
+            now - lastShown >= ONE_MONTH_MS
         }
 
         if (!shouldShow) return
