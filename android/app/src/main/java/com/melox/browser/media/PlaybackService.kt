@@ -112,7 +112,9 @@ class PlaybackService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_UPDATE -> {
-                currentTitle = intent.getStringExtra(EXTRA_TITLE)?.takeIf { it.isNotBlank() } ?: currentTitle
+                val newTitle = intent.getStringExtra(EXTRA_TITLE)?.takeIf { it.isNotBlank() } ?: currentTitle
+                val titleChanged = newTitle != currentTitle
+                currentTitle = newTitle
                 currentSubtitle = intent.getStringExtra(EXTRA_SUBTITLE)?.takeIf { it.isNotBlank() } ?: currentSubtitle
                 isPlaying = intent.getBooleanExtra(EXTRA_IS_PLAYING, false)
                 val dur = intent.getLongExtra(EXTRA_DURATION_MS, -1L)
@@ -124,6 +126,9 @@ class PlaybackService : Service() {
                 if (newArtUrl.isNotEmpty() && newArtUrl != currentArtworkUrl) {
                     currentArtworkUrl = newArtUrl
                     fetchArtworkAsync(newArtUrl)
+                } else if (newArtUrl.isEmpty() && titleChanged) {
+                    currentArtworkUrl = ""
+                    currentArtwork = null
                 }
                 updateSessionAndNotification()
             }
