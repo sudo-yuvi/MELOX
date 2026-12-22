@@ -107,6 +107,12 @@ object ShieldsBlocker {
         "webpushs.com",
         "izooto.com",
         "gravitec.net",
+        "ads-fa.spotify.com",
+        "adeventtracker.spotify.com",
+        "analytics.spotify.com",
+        "log.spotify.com",
+        "pixel.spotify.com",
+        "crashdump.spotify.com",
         "galaksion.com",
         "glksn.com",
         "trafficforce.com",
@@ -236,6 +242,7 @@ object ShieldsBlocker {
         "/vast.",
         "/vmap",
         "/ads/",
+        "/ad-logic/",
         "/adv/",
         "banner_ad",
         "sponsor_ad",
@@ -278,6 +285,13 @@ object ShieldsBlocker {
     fun shouldBlock(uri: Uri?, pageHost: String? = null, isMainFrame: Boolean = false): Boolean {
         if (!enabled || uri == null) return false
         val host = uri.host?.lowercase() ?: return false
+        val isSpotifyPage = pageHost?.lowercase()?.contains("spotify.com") == true
+        if (isSpotifyPage &&
+            (host.endsWith("spotify.com") || host.endsWith("scdn.co") || host.endsWith("spotifycdn.com") || host.endsWith("akamaized.net")) &&
+            !host.startsWith("ads-")
+        ) {
+            return false
+        }
 
         if (isHostBlocked(host) || blockedHostKeywords.any { host.contains(it) }) {
             blockedCount.incrementAndGet()
@@ -285,7 +299,8 @@ object ShieldsBlocker {
         }
 
         val full = uri.toString().lowercase()
-        if (blockedPathKeywords.any { full.contains(it) }) {
+        val isSpotifyCore = host.endsWith("spotify.com") && !host.startsWith("ads-") && !host.startsWith("adeventtracker") && !host.startsWith("analytics.") && !host.startsWith("log.") && !host.startsWith("pixel.")
+        if (!isSpotifyCore && blockedPathKeywords.any { full.contains(it) }) {
             blockedCount.incrementAndGet()
             return true
         }
@@ -297,7 +312,9 @@ object ShieldsBlocker {
             host.endsWith("googleusercontent.com") ||
             host.endsWith("googleapis.com") ||
             host.endsWith("gstatic.com") ||
-            host.endsWith("google.com")
+            host.endsWith("google.com") ||
+            host.endsWith("spotify.com") ||
+            host.endsWith("scdn.co")
 
         if (!isMainFrame && !isTrustedMediaCdn && !pageHost.isNullOrBlank()) {
             val basePage = pageHost.lowercase().removePrefix("www.")

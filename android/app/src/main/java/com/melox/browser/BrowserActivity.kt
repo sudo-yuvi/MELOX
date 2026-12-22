@@ -110,6 +110,7 @@ class BrowserActivity : AppCompatActivity() {
     companion object {
         private const val HOME_URL = "https://music.youtube.com/"
         private const val YOUTUBE_URL = "https://m.youtube.com/"
+        private const val SPOTIFY_URL = "https://open.spotify.com/"
         private const val NEW_TAB_URL = "https://www.google.com/"
         private const val UPDATE_JSON_URL =
             "https://raw.githubusercontent.com/sudo-yuvi/MELOX/main/version.json"
@@ -216,11 +217,11 @@ class BrowserActivity : AppCompatActivity() {
                     else -> ""
                 }
                 if (js.isNotEmpty() && tabs.isNotEmpty()) {
-                    val targetWv = ytMiniTab?.webView ?: if (activeTab.modeHomeUrl == HOME_URL || activeTab.modeHomeUrl == YOUTUBE_URL || activeTab.url.contains("youtube.com")) {
+                    val targetWv = ytMiniTab?.webView ?: if (activeTab.modeHomeUrl == HOME_URL || activeTab.modeHomeUrl == YOUTUBE_URL || activeTab.modeHomeUrl == SPOTIFY_URL || activeTab.url.contains("youtube.com") || activeTab.url.contains("spotify.com")) {
                         webView
                     } else {
                         tabs.firstOrNull {
-                            it.modeHomeUrl == HOME_URL || it.modeHomeUrl == YOUTUBE_URL || it.url.contains("youtube.com")
+                            it.modeHomeUrl == HOME_URL || it.modeHomeUrl == YOUTUBE_URL || it.modeHomeUrl == SPOTIFY_URL || it.url.contains("youtube.com") || it.url.contains("spotify.com")
                         }?.webView ?: webView
                     }
                     targetWv.evaluateJavascript(js, null)
@@ -244,8 +245,13 @@ class BrowserActivity : AppCompatActivity() {
         }
         findViewById<View>(R.id.btnSwitcherHome).setOnClickListener {
             tabSwitcherOverlay.visibility = View.GONE
-            if (tabs.isNotEmpty() && (activeTab.modeHomeUrl == HOME_URL || activeTab.modeHomeUrl == YOUTUBE_URL)) {
-                promptLeaveMediaToHome(if (activeTab.modeHomeUrl == HOME_URL) "YT Music" else "YouTube")
+            if (tabs.isNotEmpty() && (activeTab.modeHomeUrl == HOME_URL || activeTab.modeHomeUrl == YOUTUBE_URL || activeTab.modeHomeUrl == SPOTIFY_URL)) {
+                val label = when (activeTab.modeHomeUrl) {
+                    HOME_URL -> "YT Music"
+                    SPOTIFY_URL -> "Spotify"
+                    else -> "YouTube"
+                }
+                promptLeaveMediaToHome(label)
             } else {
                 showHomeChooser()
             }
@@ -326,6 +332,12 @@ class BrowserActivity : AppCompatActivity() {
                                     promptLeaveMediaToHome("YT Music")
                                 }
                             }
+                        } else if (modeHome == SPOTIFY_URL) {
+                            if (webView.canGoBack()) {
+                                webView.goBack()
+                            } else {
+                                promptLeaveMediaToHome("Spotify")
+                            }
                         } else if (isAtHome) {
                             promptLeaveMediaToHome("YouTube")
                         } else {
@@ -364,6 +376,9 @@ class BrowserActivity : AppCompatActivity() {
         }
         findViewById<View>(R.id.cardYouTube).setOnClickListener {
             openFromHome(YOUTUBE_URL, showToolbar = false, modeHomeUrl = YOUTUBE_URL)
+        }
+        findViewById<View>(R.id.cardSpotify).setOnClickListener {
+            openFromHome(SPOTIFY_URL, showToolbar = false, modeHomeUrl = SPOTIFY_URL)
         }
         findViewById<View>(R.id.cardNewTab).setOnClickListener {
             if (activeTab.url.isNotBlank() || activeTab.modeHomeUrl != null) {
@@ -462,15 +477,21 @@ class BrowserActivity : AppCompatActivity() {
             homeChooserContainer.visibility != View.VISIBLE &&
             tabSwitcherOverlay.visibility != View.VISIBLE &&
             customView == null &&
-            (activeTab.modeHomeUrl == HOME_URL || activeTab.modeHomeUrl == YOUTUBE_URL) &&
+            (activeTab.modeHomeUrl == HOME_URL || activeTab.modeHomeUrl == YOUTUBE_URL || activeTab.modeHomeUrl == SPOTIFY_URL) &&
             !activeTab.url.contains("/watch") &&
             !activeTab.url.contains("/shorts")
         if (show) {
             val dp = resources.displayMetrics.density
-            val endMarginDp = if (activeTab.modeHomeUrl == HOME_URL) 96 else 84
+            val endMarginDp = when (activeTab.modeHomeUrl) {
+                HOME_URL -> 96
+                SPOTIFY_URL -> 58
+                else -> 84
+            }
+            val topMarginDp = if (activeTab.modeHomeUrl == SPOTIFY_URL) 6 else 4
             (btn.layoutParams as? FrameLayout.LayoutParams)?.let { lp ->
-                if (lp.marginEnd != (endMarginDp * dp).toInt()) {
+                if (lp.marginEnd != (endMarginDp * dp).toInt() || lp.topMargin != (topMarginDp * dp).toInt()) {
                     lp.marginEnd = (endMarginDp * dp).toInt()
+                    lp.topMargin = (topMarginDp * dp).toInt()
                     btn.layoutParams = lp
                 }
             }
@@ -1059,7 +1080,7 @@ class BrowserActivity : AppCompatActivity() {
             override fun onWindowVisibilityChanged(visibility: Int) {
                 val t = tabRef
                 if (visibility != View.VISIBLE && t != null &&
-                    (t.modeHomeUrl == YOUTUBE_URL || t.modeHomeUrl == HOME_URL || t.url.contains("youtube.com"))
+                    (t.modeHomeUrl == YOUTUBE_URL || t.modeHomeUrl == HOME_URL || t.modeHomeUrl == SPOTIFY_URL || t.url.contains("youtube.com") || t.url.contains("spotify.com"))
                 ) {
                     super.onWindowVisibilityChanged(View.VISIBLE)
                 } else {
@@ -1249,6 +1270,33 @@ class BrowserActivity : AppCompatActivity() {
         }
 
         wv.webChromeClient = object : WebChromeClient() {
+            override fun onConsoleMessage(consoleMessage: android.webkit.ConsoleMessage?): Boolean {
+                val msg = consoleMessage?.message() ?: return false
+                if (activeTab.modeHomeUrl == SPOTIFY_URL &&
+                    consoleMessage.messageLevel() == android.webkit.ConsoleMessage.MessageLevel.ERROR &&
+                    Regex("drm|eme|widevine|key.?system|protected|license|playback|audio|media|autoplay", RegexOption.IGNORE_CASE).containsMatchIn(msg)
+                ) {
+                    val now = System.currentTimeMillis()
+                    if (now - lastSpotifyErrToastAt > 4000L) {
+                        lastSpotifyErrToastAt = now
+                        runOnUiThread {
+                            Toast.makeText(this@BrowserActivity, "Spotify: ${msg.take(120)}", Toast.LENGTH_LONG).show()
+                        }
+                    }
+                }
+                return super.onConsoleMessage(consoleMessage)
+            }
+
+            override fun onPermissionRequest(request: android.webkit.PermissionRequest?) {
+                if (request == null) return
+                val protectedMedia = android.webkit.PermissionRequest.RESOURCE_PROTECTED_MEDIA_ID
+                if (request.resources.contains(protectedMedia)) {
+                    runOnUiThread { try { request.grant(request.resources) } catch (_: Exception) {} }
+                } else {
+                    super.onPermissionRequest(request)
+                }
+            }
+
             override fun onJsBeforeUnload(
                 view: WebView?,
                 url: String?,
@@ -2287,6 +2335,7 @@ class BrowserActivity : AppCompatActivity() {
     private var ytMiniPlayerCard: FrameLayout? = null
     private var ytMiniPlayPauseBtn: TextView? = null
     private var ytMiniPaused = false
+    private var lastSpotifyErrToastAt = 0L
 
     private fun ensureYtMiniPlayerCard(): FrameLayout {
         ytMiniPlayerCard?.let { return it }
@@ -2886,6 +2935,15 @@ class BrowserActivity : AppCompatActivity() {
             return
         }
         activeTab.modeHomeUrl = modeHomeUrl
+        if (modeHomeUrl == SPOTIFY_URL) {
+            activeTab.isDesktopMode = false
+            val defaultUa = WebSettings.getDefaultUserAgent(this).replace("; wv", "")
+            val chromeVer = Regex("Chrome/([0-9.]+)").find(defaultUa)?.groupValues?.get(1) ?: "131.0.0.0"
+            webView.settings.userAgentString = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/$chromeVer Safari/537.36"
+        } else if (activeTab.isDesktopMode && modeHomeUrl != null) {
+            activeTab.isDesktopMode = false
+            webView.settings.userAgentString = WebSettings.getDefaultUserAgent(this).replace("; wv", "")
+        }
         homeChooserContainer.visibility = View.GONE
         toolbar.visibility = if (showToolbar) View.VISIBLE else View.GONE
         webView.clearHistory()
@@ -2917,7 +2975,7 @@ class BrowserActivity : AppCompatActivity() {
         (tabs + listOfNotNull(ytMiniTab)).distinct().forEach { tab ->
             tab.webView.onResume()
             tab.webView.resumeTimers()
-            if (tab.modeHomeUrl == YOUTUBE_URL || tab.modeHomeUrl == HOME_URL || tab.url.contains("youtube.com")) {
+            if (tab.modeHomeUrl == YOUTUBE_URL || tab.modeHomeUrl == HOME_URL || tab.modeHomeUrl == SPOTIFY_URL || tab.url.contains("youtube.com") || tab.url.contains("spotify.com")) {
                 val resumeJs = """
                     (function(){
                       window.__meloxInBackground = true;
@@ -3273,7 +3331,7 @@ class BrowserActivity : AppCompatActivity() {
                 if (window.Notification && Notification.requestPermission) {
                   try { Notification.requestPermission = function() { return Promise.resolve('denied'); }; } catch (_) {}
                 }
-                if (location.hostname.indexOf('youtube.com') === -1 && location.hostname.indexOf('google.') === -1) {
+                if (location.hostname.indexOf('youtube.com') === -1 && location.hostname.indexOf('google.') === -1 && location.hostname.indexOf('spotify.com') === -1) {
                   if (!EventTarget.prototype.__meloxAddEvtGuarded) {
                     EventTarget.prototype.__meloxAddEvtGuarded = true;
                     var origAddEvt = EventTarget.prototype.addEventListener;
@@ -3347,8 +3405,14 @@ class BrowserActivity : AppCompatActivity() {
                 if (!document.getElementById(styleId) && document.head) {
                   var st = document.createElement('style');
                   st.id = styleId;
-                  st.textContent = 'ytmusic-mealbar-promo-renderer, ytmusic-chip-cloud-renderer, ytmusic-feed-filter-chip-bar-renderer, ytmusic-av-toggle .video-button, ytmusic-av-toggle [aria-label="Video" i], ytmusic-av-toggle .av-toggle-button:nth-child(2), .ytp-ad-module, .ytp-ad-overlay-container, ytd-ad-slot-renderer, ytm-reel-shelf-renderer, ytm-reel-item-renderer, ytm-rich-grid-slim-media, ytm-shorts-lockup-view-model, ytm-shorts-lockup-view-model-v2, shorts-lockup-view-model, shorts-lockup-view-model-v2, ytd-reel-shelf-renderer, ytd-rich-shelf-renderer[is-shorts], ytd-mini-guide-entry-renderer[aria-label="Shorts"], ytm-open-app-button-renderer, .open-app-button, ytm-mobile-topbar-renderer yt-button-view-model, ytm-mobile-topbar-renderer .yt-spec-button-view-model, ytm-mobile-topbar-renderer a[href*="app.goo.gl"], ytm-mobile-topbar-renderer a[href*="intent:"], ytmusic-nav-bar a[href*="app.goo.gl"], ytmusic-nav-bar a[href*="intent:"], ytmusic-nav-bar .open-app-button, [aria-label*="Open App" i], [aria-label*="Get App" i], [aria-label*="Open in app" i], ytm-upsell-dialog-renderer, ytmusic-upsell-dialog-renderer, .ytp-speedmaster-overlay, ytm-speedmaster-edu, [class*="speedmaster"], ytmusic-nav-bar a.ytmusic-logo, ytmusic-nav-bar ytmusic-logo, ytmusic-nav-bar .left-content a[href="/"], ytm-home-logo, a#home-icon, ytm-mobile-topbar-renderer ytm-home-logo, ytm-mobile-topbar-renderer a[href="/"], ytm-topbar-logo-renderer, ytd-topbar-logo-renderer, #SIvCob, .uU7dJb, .o3j99.c93Gbe, ins.adsbygoogle, [id*="google_ads"], [id*="ad-banner"], [id*="ad_banner"], [class*="ad-banner"], [class*="ad_banner"], [class*="adsbox"], [data-ad-slot], [data-ad-client], iframe[src*="ads"], iframe[src*="doubleclick"], a[href*="1xbet" i], a[href*="1xgames" i], a[href*="betway" i], a[href*="melbet" i], a[href*="parimatch" i], img[src*="1xbet" i], img[alt*="1xbet" i], div[style*="z-index: 2147483647"], div[style*="z-index:2147483647"] { display: none !important; } @supports selector(:has(*)) { ytd-guide-entry-renderer:has(a[title="Shorts"]), grid-shelf-view-model:has(a[href*="/shorts/"]), ytm-shelf-renderer:has(a[href*="/shorts/"]), ytm-horizontal-card-list-renderer:has(a[href*="/shorts/"]), ytm-rich-section-renderer:has(ytm-reel-shelf-renderer), ytm-rich-section-renderer:has(ytm-shorts-lockup-view-model), ytm-rich-section-renderer:has(ytm-shorts-lockup-view-model-v2), ytm-rich-section-renderer:has(shorts-lockup-view-model), ytm-rich-section-renderer:has(a[href*="/shorts/"]), ytm-video-with-context-renderer:has(a[href*="/shorts/"]), ytm-compact-video-renderer:has(a[href*="/shorts/"]), ytm-rich-item-renderer:has(a[href*="/shorts/"]), ytm-video-with-context-renderer:has([overlay-style="SHORTS"]), ytm-compact-video-renderer:has([overlay-style="SHORTS"]), ytm-pivot-bar-item-renderer:has(.pivot-shorts), ytm-pivot-bar-item-renderer:has([aria-label*="Shorts" i]) { display: none !important; } } ytmusic-nav-bar, ytm-mobile-topbar-renderer { background: #09090B !important; background-color: #09090B !important; height: 46px !important; min-height: 46px !important; padding-top: 0 !important; } ytmusic-app-layout > #nav-bar-background { background: #09090B !important; } ytmusic-app, ytmusic-app-layout { pointer-events: auto !important; } ytm-channel-list-sub-menu-renderer { zoom: 1.18 !important; }';
+                  st.textContent = '[data-testid="upgrade-button"], [data-testid="install-app-link"], [data-testid="ad-slot-container"], [data-testid="hpto-parent-container"], [data-testid="context-item-info-ad"], a[href*="spotify.com/download"], a[href="/download"], ytmusic-mealbar-promo-renderer, ytmusic-chip-cloud-renderer, ytmusic-feed-filter-chip-bar-renderer, ytmusic-av-toggle .video-button, ytmusic-av-toggle [aria-label="Video" i], ytmusic-av-toggle .av-toggle-button:nth-child(2), .ytp-ad-module, .ytp-ad-overlay-container, ytd-ad-slot-renderer, ytm-reel-shelf-renderer, ytm-reel-item-renderer, ytm-rich-grid-slim-media, ytm-shorts-lockup-view-model, ytm-shorts-lockup-view-model-v2, shorts-lockup-view-model, shorts-lockup-view-model-v2, ytd-reel-shelf-renderer, ytd-rich-shelf-renderer[is-shorts], ytd-mini-guide-entry-renderer[aria-label="Shorts"], ytm-open-app-button-renderer, .open-app-button, ytm-mobile-topbar-renderer yt-button-view-model, ytm-mobile-topbar-renderer .yt-spec-button-view-model, ytm-mobile-topbar-renderer a[href*="app.goo.gl"], ytm-mobile-topbar-renderer a[href*="intent:"], ytmusic-nav-bar a[href*="app.goo.gl"], ytmusic-nav-bar a[href*="intent:"], ytmusic-nav-bar .open-app-button, [aria-label*="Open App" i], [aria-label*="Get App" i], [aria-label*="Open in app" i], ytm-upsell-dialog-renderer, ytmusic-upsell-dialog-renderer, .ytp-speedmaster-overlay, ytm-speedmaster-edu, [class*="speedmaster"], ytmusic-nav-bar a.ytmusic-logo, ytmusic-nav-bar ytmusic-logo, ytmusic-nav-bar .left-content a[href="/"], ytm-home-logo, a#home-icon, ytm-mobile-topbar-renderer ytm-home-logo, ytm-mobile-topbar-renderer a[href="/"], ytm-topbar-logo-renderer, ytd-topbar-logo-renderer, #SIvCob, .uU7dJb, .o3j99.c93Gbe, ins.adsbygoogle, [id*="google_ads"], [id*="ad-banner"], [id*="ad_banner"], [class*="ad-banner"], [class*="ad_banner"], [class*="adsbox"], [data-ad-slot], [data-ad-client], iframe[src*="ads"], iframe[src*="doubleclick"], a[href*="1xbet" i], a[href*="1xgames" i], a[href*="betway" i], a[href*="melbet" i], a[href*="parimatch" i], img[src*="1xbet" i], img[alt*="1xbet" i], div[style*="z-index: 2147483647"], div[style*="z-index:2147483647"] { display: none !important; } @supports selector(:has(*)) { ytd-guide-entry-renderer:has(a[title="Shorts"]), grid-shelf-view-model:has(a[href*="/shorts/"]), ytm-shelf-renderer:has(a[href*="/shorts/"]), ytm-horizontal-card-list-renderer:has(a[href*="/shorts/"]), ytm-rich-section-renderer:has(ytm-reel-shelf-renderer), ytm-rich-section-renderer:has(ytm-shorts-lockup-view-model), ytm-rich-section-renderer:has(ytm-shorts-lockup-view-model-v2), ytm-rich-section-renderer:has(shorts-lockup-view-model), ytm-rich-section-renderer:has(a[href*="/shorts/"]), ytm-video-with-context-renderer:has(a[href*="/shorts/"]), ytm-compact-video-renderer:has(a[href*="/shorts/"]), ytm-rich-item-renderer:has(a[href*="/shorts/"]), ytm-video-with-context-renderer:has([overlay-style="SHORTS"]), ytm-compact-video-renderer:has([overlay-style="SHORTS"]), ytm-pivot-bar-item-renderer:has(.pivot-shorts), ytm-pivot-bar-item-renderer:has([aria-label*="Shorts" i]) { display: none !important; } } ytmusic-nav-bar, ytm-mobile-topbar-renderer { background: #09090B !important; background-color: #09090B !important; height: 46px !important; min-height: 46px !important; padding-top: 0 !important; } ytmusic-app-layout > #nav-bar-background { background: #09090B !important; } ytmusic-app, ytmusic-app-layout { pointer-events: auto !important; } ytm-channel-list-sub-menu-renderer { zoom: 1.18 !important; }';
                   document.head.appendChild(st);
+                }
+                if (location.hostname.indexOf('spotify.com') !== -1 && !document.getElementById('__melox_spotify_css') && document.head) {
+                  var spSt = document.createElement('style');
+                  spSt.id = '__melox_spotify_css';
+                  spSt.textContent = 'html, body, #main { max-width: 100vw !important; overflow-x: hidden !important; min-width: 0 !important; } html, body, *, [data-overlayscrollbars-viewport] { scrollbar-width: none !important; } .os-scrollbar, .os-scrollbar-vertical, .os-scrollbar-horizontal, .os-scrollbar-track, .os-scrollbar-handle, ::-webkit-scrollbar { display: none !important; width: 0 !important; height: 0 !important; opacity: 0 !important; visibility: hidden !important; } #Desktop_LeftSidebar_Id, [data-testid="right-sidebar"], [data-testid="NPV_Panel"], [data-testid="buddy-feed-toggle-button"], [data-testid="whats-new-feed-button"], a[href*="/download"], button[aria-label*="Install" i], [data-testid="footer-div"], [data-testid="volume-bar"], [data-testid="browse-button"], button[aria-label="Browse" i], [data-testid="global-nav-bar"] a[aria-label="Spotify" i], [data-testid="global-nav-bar"] [data-testid="spotify-logo"], [data-testid="control-button-shuffle"], [data-testid="control-button-repeat"], [data-testid="tracklist-header-row"], .main-trackList-trackListHeader, footer button[aria-label*="shuffle" i], footer button[aria-label*="repeat" i], footer button[aria-label*="Queue" i], footer button[aria-label*="Connect" i], footer button[aria-label*="Full screen" i], footer [data-testid="control-button-npv"], footer [data-testid="lyrics-button"], footer [data-testid="pip-toggle-button"], [data-testid="now-playing-bar"] button[aria-label*="shuffle" i], [data-testid="now-playing-bar"] button[aria-label*="repeat" i], [data-testid="now-playing-bar"] button[aria-label*="Queue" i], [data-testid="now-playing-bar"] button[aria-label*="Connect" i], [data-testid="now-playing-bar"] button[aria-label*="Full screen" i] { display: none !important; } .Root__top-container { grid-template-columns: 0px minmax(0, 1fr) 0px !important; column-gap: 0 !important; padding: 0 4px !important; } .Root__main-view, .main-view-container, main, [data-overlayscrollbars-viewport], .contentSpacing { min-width: 0 !important; max-width: 100vw !important; width: 100% !important; box-sizing: border-box !important; overflow-x: hidden !important; } .contentSpacing { padding-left: 12px !important; padding-right: 12px !important; } main h1, [data-testid="entityTitle"] h1 { font-size: 26px !important; line-height: 1.15 !important; word-break: break-word !important; } [data-testid="global-nav-bar"] { max-width: 100vw !important; min-width: 0 !important; padding: 4px 8px !important; gap: 6px !important; } [data-testid="global-nav-bar"] form, [data-testid="search-input"] { min-width: 0 !important; width: 100% !important; } [data-testid="global-nav-bar"] [data-testid="user-widget-link"] { margin-left: 42px !important; } [data-testid="now-playing-bar"], footer { max-width: 100vw !important; min-width: 0 !important; padding: 6px 12px !important; } [data-testid="now-playing-widget"] { min-width: 0 !important; max-width: 54vw !important; } [data-testid="player-controls"] { flex-shrink: 0 !important; width: auto !important; } [data-testid="control-button-playpause"] { margin: 0 18px !important; }';
+                  document.head.appendChild(spSt);
                 }
                 function hideYouTubeShorts() {
                   if (location.hostname.indexOf('google.') !== -1 && location.pathname === '/') {
@@ -3362,7 +3426,7 @@ class BrowserActivity : AppCompatActivity() {
                       }
                     });
                   }
-                  if (location.hostname.indexOf('youtube.com') === -1 && location.hostname.indexOf('melox.local') === -1 && location.hostname.indexOf('google.') === -1) {
+                  if (location.hostname.indexOf('youtube.com') === -1 && location.hostname.indexOf('melox.local') === -1 && location.hostname.indexOf('google.') === -1 && location.hostname.indexOf('spotify.com') === -1) {
                     document.querySelectorAll('ins.adsbygoogle, ins, a[href*="1xbet" i], a[href*="1xgames" i], a[href*="betway" i], a[href*="melbet" i], a[href*="parimatch" i], a[href*="fairplay" i], a[href*="lotus365" i], a[href*="casino" i], a[href*="teenpatti" i], a[href*="rummy" i], a[href*="aviator" i], img[src*="1xbet" i], img[alt*="1xbet" i], iframe[src*="ads"], iframe[src*="doubleclick"], iframe[src*="pop"]').forEach(function(el) {
                       el.style.display = 'none';
                     });
@@ -3419,6 +3483,79 @@ class BrowserActivity : AppCompatActivity() {
                         fr.style.pointerEvents = 'none';
                       }
                     });
+                  }
+                  if (location.hostname.indexOf('spotify.com') !== -1) {
+                    try {
+                      document.querySelectorAll('a, button').forEach(function(el) {
+                        var t = (el.textContent || '').trim().toLowerCase();
+                        if (t === 'install app' || t === 'download the free app' || t === 'explore premium') {
+                          el.style.setProperty('display', 'none', 'important');
+                        }
+                      });
+                      document.querySelectorAll('[role="row"], [data-testid="tracklist-header-row"], [data-testid="tracklist-header"]').forEach(function(row) {
+                        var txt = (row.textContent || '').trim().toLowerCase();
+                        if (txt.indexOf('#title') === 0 || (txt.indexOf('#') === 0 && txt.indexOf('title') !== -1 && txt.length < 30)) {
+                          var cur = row;
+                          while (cur && cur.parentElement && cur.tagName !== 'MAIN') {
+                            var cs = window.getComputedStyle(cur);
+                            if (cs && cs.position === 'sticky') {
+                              cur.style.setProperty('display', 'none', 'important');
+                              cur.style.setProperty('height', '0px', 'important');
+                              break;
+                            }
+                            cur = cur.parentElement;
+                          }
+                          row.style.setProperty('display', 'none', 'important');
+                          if (row.parentElement && row.parentElement.getAttribute('role') === 'presentation') {
+                            row.parentElement.style.setProperty('display', 'none', 'important');
+                          }
+                        }
+                      });
+                      document.querySelectorAll('main div').forEach(function(d) {
+                        var cs = window.getComputedStyle(d);
+                        if (cs && cs.position === 'sticky') {
+                          var r = d.getBoundingClientRect();
+                          var t = (d.textContent || '').trim().toLowerCase();
+                          if (r.height > 0 && r.height <= 60 && (t === '' || t === '#title' || (t.indexOf('#') === 0 && t.indexOf('title') !== -1))) {
+                            d.style.setProperty('display', 'none', 'important');
+                            d.style.setProperty('height', '0px', 'important');
+                          }
+                        }
+                      });
+                      document.querySelectorAll('aside, [role="complementary"], section, div').forEach(function(el) {
+                        if (el.children.length > 0 && el.children.length <= 6 && (el.textContent || '').indexOf('Download Spotify for') !== -1) {
+                          var col = el;
+                          while (col.parentElement && col.parentElement !== document.body) {
+                            var pcs = window.getComputedStyle(col.parentElement);
+                            if (pcs && pcs.display === 'grid' && !col.querySelector('main, [data-testid="home-page"]')) {
+                              col.style.setProperty('display', 'none', 'important');
+                              var cols = (pcs.gridTemplateColumns || '').trim().split(/\s+/).length;
+                              col.parentElement.style.setProperty('grid-template-columns', cols >= 3 ? '0px minmax(0, 1fr) 0px' : '0px minmax(0, 1fr)', 'important');
+                              col.parentElement.style.setProperty('column-gap', '0px', 'important');
+                              break;
+                            }
+                            col = col.parentElement;
+                          }
+                        }
+                      });
+                      var gnav = document.querySelector('[data-testid="global-nav-bar"]');
+                      if (gnav) {
+                        var firstLink = gnav.querySelector('a[href="/"]');
+                        if (firstLink && !firstLink.querySelector('[data-testid="home-button"]') && (firstLink.getAttribute('aria-label') || '').toLowerCase().indexOf('home') === -1) {
+                          firstLink.style.setProperty('display', 'none', 'important');
+                        }
+                        var avatarBtn = gnav.querySelector('[data-testid="user-widget-link"]');
+                        var searchForm = gnav.querySelector('form, [data-testid="search-input"]');
+                        var sr = searchForm ? searchForm.getBoundingClientRect() : null;
+                        gnav.querySelectorAll('button, a').forEach(function(b) {
+                          if (avatarBtn && (b === avatarBtn || avatarBtn.contains(b))) return;
+                          var br = b.getBoundingClientRect();
+                          if (sr && br.left >= sr.right - 4) {
+                            b.style.setProperty('display', 'none', 'important');
+                          }
+                        });
+                      }
+                    } catch (_) {}
                   }
                   if (location.hostname.indexOf('youtube.com') === -1) return;
                   if (location.hostname === 'music.youtube.com') {
@@ -3595,6 +3732,21 @@ class BrowserActivity : AppCompatActivity() {
                   } else if (v && window.__meloxMutedAd) {
                     v.muted = false;
                     window.__meloxMutedAd = false;
+                  }
+                  if (location.hostname.indexOf('spotify.com') !== -1) {
+                    var spAd = document.querySelector('[data-testid="context-item-info-ad"], [data-testid="ad-slot-container"]') || (document.title && document.title.indexOf('Advertisement') === 0);
+                    var mediaList = document.querySelectorAll('audio, video');
+                    if (spAd) {
+                      mediaList.forEach(function(m) {
+                        if (!m.muted) { m.muted = true; window.__meloxMutedSpAd = true; }
+                        if (isFinite(m.duration) && m.duration > 0 && m.currentTime < m.duration - 0.5) {
+                          m.currentTime = m.duration;
+                        }
+                      });
+                    } else if (window.__meloxMutedSpAd) {
+                      mediaList.forEach(function(m) { m.muted = false; });
+                      window.__meloxMutedSpAd = false;
+                    }
                   }
                 }, 400);
               }
