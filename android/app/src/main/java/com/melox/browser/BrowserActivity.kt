@@ -3734,7 +3734,8 @@ class BrowserActivity : AppCompatActivity() {
                     window.__meloxMutedAd = false;
                   }
                   if (location.hostname.indexOf('spotify.com') !== -1) {
-                    var spAd = document.querySelector('[data-testid="context-item-info-ad"], [data-testid="ad-slot-container"]') || (document.title && document.title.indexOf('Advertisement') === 0);
+                    var adInfo = document.querySelector('[data-testid="context-item-info-ad"]');
+                    var spAd = (adInfo && adInfo.offsetParent !== null) || (document.title && /^advertisement\b/i.test(document.title.trim()));
                     var mediaList = document.querySelectorAll('audio, video');
                     if (spAd) {
                       mediaList.forEach(function(m) {
