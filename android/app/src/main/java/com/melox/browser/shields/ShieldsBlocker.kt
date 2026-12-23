@@ -286,6 +286,24 @@ object ShieldsBlocker {
         if (!enabled || uri == null) return false
         val host = uri.host?.lowercase() ?: return false
         val isSpotifyPage = pageHost?.lowercase()?.contains("spotify.com") == true
+        val rawPath = uri.toString().lowercase()
+        val isSpotifyAdEndpoint = host.endsWith("spotify.com") && (
+            host.startsWith("ads-") ||
+                host.startsWith("adeventtracker.") ||
+                host.startsWith("analytics.") ||
+                host.startsWith("log.") ||
+                host.startsWith("pixel.") ||
+                host.startsWith("crashdump.") ||
+                rawPath.contains("/ads/") ||
+                rawPath.contains("/ad-logic/") ||
+                rawPath.contains("/adlogic/") ||
+                rawPath.contains("/gabo-receiver-service/") ||
+                rawPath.contains("/sponsored")
+            )
+        if (isSpotifyAdEndpoint) {
+            blockedCount.incrementAndGet()
+            return true
+        }
         if (isSpotifyPage &&
             (host.endsWith("spotify.com") || host.endsWith("scdn.co") || host.endsWith("spotifycdn.com") || host.endsWith("akamaized.net")) &&
             !host.startsWith("ads-")

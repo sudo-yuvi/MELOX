@@ -67,7 +67,7 @@
                     android:orientation="horizontal">
 
                     <LinearLayout
-                        android:id="@+id/cardSpotify"
+                        android:id="@+id/cardYtMusic"
                         android:layout_width="0dp"
                         android:layout_height="wrap_content"
                         android:layout_weight="1"
@@ -86,15 +86,15 @@
                             <ImageView
                                 android:layout_width="match_parent"
                                 android:layout_height="match_parent"
-                                android:contentDescription="Spotify"
-                                android:src="@drawable/ic_spotify" />
+                                android:contentDescription="YT Music"
+                                android:src="@drawable/ic_yt_music" />
                         </FrameLayout>
 
                         <TextView
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
                             android:layout_marginTop="10dp"
-                            android:text="Spotify"
+                            android:text="YT Music"
                             android:textColor="#F4F4F5"
                             android:textSize="12sp"
                             android:textStyle="bold" />
@@ -135,7 +135,7 @@
                     </LinearLayout>
 
                     <LinearLayout
-                        android:id="@+id/cardYtMusic"
+                        android:id="@+id/cardSpotify"
                         android:layout_width="0dp"
                         android:layout_height="wrap_content"
                         android:layout_weight="1"
@@ -154,15 +154,15 @@
                             <ImageView
                                 android:layout_width="match_parent"
                                 android:layout_height="match_parent"
-                                android:contentDescription="YT Music"
-                                android:src="@drawable/ic_yt_music" />
+                                android:contentDescription="Spotify"
+                                android:src="@drawable/ic_spotify" />
                         </FrameLayout>
 
                         <TextView
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
                             android:layout_marginTop="10dp"
-                            android:text="YT Music"
+                            android:text="Spotify"
                             android:textColor="#F4F4F5"
                             android:textSize="12sp"
                             android:textStyle="bold" />
