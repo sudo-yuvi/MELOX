@@ -222,16 +222,28 @@ class BrowserActivity : AppCompatActivity() {
         requestNotificationPermissionIfNeeded()
         trimOversizedCacheAsync()
 
-        val initialTab = createTab(isPrivate = false)
-        tabs.add(initialTab)
-        webContainer.addView(
-            initialTab.webView,
-            FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.MATCH_PARENT
+        val restored = restoreBrowserTabs()
+        if (!restored) {
+            val initialTab = createTab(isPrivate = false)
+            tabs.add(initialTab)
+            webContainer.addView(
+                initialTab.webView,
+                FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.MATCH_PARENT
+                )
             )
-        )
+        }
         updateTabBadge()
+        if (restored) {
+            homeChooserContainer.visibility = View.VISIBLE
+            toolbar.visibility = View.GONE
+            val browserTabCount = tabs.count { it.modeHomeUrl == null && it.url.isNotBlank() }
+            if (browserTabCount > 0) {
+                btnHomeOpenTabs.text = "Open Tabs ($browserTabCount)"
+                btnHomeOpenTabs.visibility = View.VISIBLE
+            }
+        }
 
         PlaybackService.onCommandFromNotification = { cmd ->
             runOnUiThread {
@@ -833,7 +845,7 @@ class BrowserActivity : AppCompatActivity() {
                 ov.animate().alpha(1f).setDuration(650L).start()
             }
         }.start()
-        sleepTimerHandler.postDelayed(mediaLoadingHideRunnable, 6000L)
+        sleepTimerHandler.postDelayed(mediaLoadingHideRunnable, 9500L)
     }
 
     private fun pollMediaContentReady(tab: BrowserTab, attempt: Int = 0) {
@@ -851,8 +863,8 @@ class BrowserActivity : AppCompatActivity() {
             })();
         """.trimIndent()
         tab.webView.evaluateJavascript(checkJs) { res ->
-            if ((res != null && res.contains("ready")) || attempt >= 18) {
-                tab.webView.postDelayed({ hideMediaLoadingSkeleton() }, 150L)
+            if ((res != null && res.contains("ready")) || attempt >= 20) {
+                tab.webView.postDelayed({ hideMediaLoadingSkeleton() }, 3000L)
             } else {
                 sleepTimerHandler.postDelayed({ pollMediaContentReady(tab, attempt + 1) }, 280L)
             }
@@ -1876,7 +1888,10 @@ class BrowserActivity : AppCompatActivity() {
                     } else {
                         urlBar.setText("")
                     }
-                    if (!tab.hasLoadedOnce && (tab.modeHomeUrl == HOME_URL || tab.modeHomeUrl == YOUTUBE_URL || tab.modeHomeUrl == SPOTIFY_URL)) {
+                    if (!tab.hasLoadedOnce &&
+                        homeChooserContainer.visibility != View.VISIBLE &&
+                        (tab.modeHomeUrl == HOME_URL || tab.modeHomeUrl == YOUTUBE_URL || tab.modeHomeUrl == SPOTIFY_URL)
+                    ) {
                         showMediaLoadingSkeleton()
                     }
                 }
@@ -1920,6 +1935,7 @@ class BrowserActivity : AppCompatActivity() {
                         !url.contains("youtube.com")
                     ) {
                         recordHistory(tab.title.ifBlank { url }, url)
+                        saveBrowserTabs()
                     }
                 }
                 view?.postDelayed({ captureTabPreview(tab) }, 350L)
@@ -1967,8 +1983,14 @@ class BrowserActivity : AppCompatActivity() {
             override fun onProgressChanged(view: WebView?, newProgress: Int) {
                 if (tab != activeTab) return
                 val isMediaSpa = tab.modeHomeUrl == SPOTIFY_URL || tab.modeHomeUrl == HOME_URL || tab.modeHomeUrl == YOUTUBE_URL
-                if (isMediaSpa && tab.hasLoadedOnce) {
+                if (isMediaSpa) {
                     progressBar.visibility = View.GONE
+                    if (newProgress >= 100) tab.hasLoadedOnce = true
+                    return
+                }
+                if (homeChooserContainer.visibility == View.VISIBLE) {
+                    progressBar.visibility = View.GONE
+                    if (newProgress >= 100) tab.hasLoadedOnce = true
                     return
                 }
                 if (newProgress in 1..99) {
@@ -2981,6 +3003,9 @@ class BrowserActivity : AppCompatActivity() {
         tab.webView.settings.setSupportZoom(allowZoom)
         tab.webView.settings.builtInZoomControls = allowZoom
         val u = tab.url
+        if (tab.webView.url.isNullOrBlank() && u.startsWith("http") && u != "https://melox.local/") {
+            tab.webView.loadUrl(u)
+        }
         urlBar.setText(if (u.isNotBlank() && u != "https://melox.local/") u else "")
         updateTabBadge()
         if (ytMiniTab != null && tab.modeHomeUrl == YOUTUBE_URL) {
@@ -3495,6 +3520,61 @@ class BrowserActivity : AppCompatActivity() {
         openNewTabStartPage(isPrivate)
     }
 
+    private fun saveBrowserTabs() {
+        try {
+            val arr = JSONArray()
+            for (t in tabs) {
+                if (!t.isPrivate && t.modeHomeUrl == null &&
+                    t.url.startsWith("http") && t.url != "https://melox.local/"
+                ) {
+                    arr.put(JSONObject().apply {
+                        put("url", t.url)
+                        put("title", t.title)
+                    })
+                }
+            }
+            getSharedPreferences("melox_saved_tabs", MODE_PRIVATE)
+                .edit()
+                .putString("tabs", arr.toString())
+                .apply()
+        } catch (_: Exception) {}
+    }
+
+    private fun restoreBrowserTabs(): Boolean {
+        return try {
+            val raw = getSharedPreferences("melox_saved_tabs", MODE_PRIVATE)
+                .getString("tabs", "[]") ?: "[]"
+            val arr = JSONArray(raw)
+            if (arr.length() == 0) return false
+            var count = 0
+            for (i in 0 until arr.length()) {
+                val obj = arr.optJSONObject(i) ?: continue
+                val savedUrl = obj.optString("url").trim()
+                if (!savedUrl.startsWith("http") || savedUrl == "https://melox.local/") continue
+                val savedTitle = obj.optString("title").trim()
+                val t = createTab(isPrivate = false).apply {
+                    url = savedUrl
+                    title = savedTitle
+                    hasLoadedOnce = true
+                }
+                tabs.add(t)
+                webContainer.addView(
+                    t.webView,
+                    FrameLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.MATCH_PARENT
+                    )
+                )
+                t.webView.visibility = View.GONE
+                count++
+            }
+            activeTabIndex = 0
+            count > 0
+        } catch (_: Exception) {
+            false
+        }
+    }
+
     private fun closeTab(index: Int) {
         if (index !in tabs.indices) return
         val removed = tabs.removeAt(index)
@@ -3504,6 +3584,7 @@ class BrowserActivity : AppCompatActivity() {
         if (removed.isPrivate) {
             CookieManager.getInstance().removeSessionCookies(null)
         }
+        saveBrowserTabs()
 
         if (tabs.isEmpty()) {
             val fresh = createTab(isPrivate = false)
@@ -3695,6 +3776,7 @@ class BrowserActivity : AppCompatActivity() {
 
     override fun onStop() {
         super.onStop()
+        saveBrowserTabs()
         keepMediaAliveInBackground()
         trimOversizedCacheAsync()
     }
@@ -5528,19 +5610,13 @@ class BrowserActivity : AppCompatActivity() {
                 val json = JSONObject(body)
                 val remoteVersion = json.optString("version", "").trim()
                 val apkUrl = json.optString("apkUrl", "").trim()
+                val notes = json.optString("notes", "").trim()
                 val localVersion = packageManager.getPackageInfo(packageName, 0).versionName ?: "0.3.0"
 
                 if (remoteVersion.isNotEmpty() && isNewerVersion(remoteVersion, localVersion) && apkUrl.isNotEmpty()) {
                     runOnUiThread {
                         if (!isFinishing && !isDestroyed) {
-                            AlertDialog.Builder(this)
-                                .setTitle("Update Available (v$remoteVersion)")
-                                .setMessage("A newer version of Melox Player is available.")
-                                .setPositiveButton("Update Now") { _, _ ->
-                                    downloadAndInstallUpdate(apkUrl)
-                                }
-                                .setNegativeButton("Later", null)
-                                .show()
+                            showThemedUpdateDialog(remoteVersion, localVersion, notes, apkUrl)
                         }
                     }
                 }
@@ -5548,6 +5624,131 @@ class BrowserActivity : AppCompatActivity() {
                 // Ignore offline/update check failures
             }
         }
+    }
+
+    private fun showThemedUpdateDialog(
+        remoteVersion: String,
+        localVersion: String,
+        notes: String,
+        apkUrl: String
+    ) {
+        val dp = resources.displayMetrics.density
+        val dialog = android.app.Dialog(this).apply {
+            requestWindowFeature(android.view.Window.FEATURE_NO_TITLE)
+            window?.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(Color.TRANSPARENT))
+        }
+        val card = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+            background = android.graphics.drawable.GradientDrawable().apply {
+                cornerRadius = 22 * dp
+                setColor(Color.parseColor("#13131A"))
+                setStroke((1 * dp).toInt(), Color.parseColor("#27272A"))
+            }
+            setPadding((22 * dp).toInt(), (24 * dp).toInt(), (22 * dp).toInt(), (20 * dp).toInt())
+        }
+        card.addView(android.widget.ImageView(this).apply {
+            setImageResource(R.mipmap.ic_launcher)
+            layoutParams = LinearLayout.LayoutParams((54 * dp).toInt(), (54 * dp).toInt()).apply {
+                bottomMargin = (12 * dp).toInt()
+            }
+        })
+        card.addView(TextView(this).apply {
+            text = "Update Available"
+            setTextColor(Color.WHITE)
+            textSize = 19f
+            setTypeface(typeface, android.graphics.Typeface.BOLD)
+        })
+        card.addView(TextView(this).apply {
+            text = "v$localVersion  →  v$remoteVersion"
+            setTextColor(Color.parseColor("#10B981"))
+            textSize = 12f
+            setTypeface(typeface, android.graphics.Typeface.BOLD)
+            background = android.graphics.drawable.GradientDrawable().apply {
+                cornerRadius = 999 * dp
+                setColor(Color.parseColor("#1410B981"))
+                setStroke((1 * dp).toInt(), Color.parseColor("#4410B981"))
+            }
+            setPadding((12 * dp).toInt(), (4 * dp).toInt(), (12 * dp).toInt(), (4 * dp).toInt())
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply {
+                topMargin = (8 * dp).toInt()
+                bottomMargin = (14 * dp).toInt()
+            }
+        })
+        card.addView(TextView(this).apply {
+            text = notes.ifBlank { "New improvements, bug fixes, and a smoother Melox Player experience." }
+            setTextColor(Color.parseColor("#A1A1AA"))
+            textSize = 13f
+            gravity = Gravity.CENTER
+            setLineSpacing(3f * dp, 1f)
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = (20 * dp).toInt() }
+        })
+        val btnRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            )
+        }
+        val laterBtn = TextView(this).apply {
+            text = "Later"
+            setTextColor(Color.parseColor("#D4D4D8"))
+            textSize = 14f
+            gravity = Gravity.CENTER
+            setTypeface(typeface, android.graphics.Typeface.BOLD)
+            background = android.graphics.drawable.GradientDrawable().apply {
+                cornerRadius = 14 * dp
+                setColor(Color.parseColor("#1F1F26"))
+                setStroke((1 * dp).toInt(), Color.parseColor("#2E2E38"))
+            }
+            setPadding(0, (12 * dp).toInt(), 0, (12 * dp).toInt())
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                marginEnd = (8 * dp).toInt()
+            }
+            setOnClickListener { dialog.dismiss() }
+        }
+        val updateBtn = TextView(this).apply {
+            text = "Update Now"
+            setTextColor(Color.parseColor("#04150E"))
+            textSize = 14f
+            gravity = Gravity.CENTER
+            setTypeface(typeface, android.graphics.Typeface.BOLD)
+            background = android.graphics.drawable.GradientDrawable().apply {
+                cornerRadius = 14 * dp
+                setColor(Color.parseColor("#10B981"))
+            }
+            setPadding(0, (12 * dp).toInt(), 0, (12 * dp).toInt())
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                marginStart = (8 * dp).toInt()
+            }
+            setOnClickListener {
+                dialog.dismiss()
+                downloadAndInstallUpdate(apkUrl, remoteVersion)
+            }
+        }
+        btnRow.addView(laterBtn)
+        btnRow.addView(updateBtn)
+        card.addView(btnRow)
+
+        val wrap = FrameLayout(this).apply {
+            setPadding((24 * dp).toInt(), 0, (24 * dp).toInt(), 0)
+            addView(card, FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ))
+        }
+        dialog.setContentView(wrap)
+        dialog.window?.setLayout(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.WRAP_CONTENT
+        )
+        dialog.show()
     }
 
     private fun isNewerVersion(remote: String, local: String): Boolean {
@@ -5563,7 +5764,7 @@ class BrowserActivity : AppCompatActivity() {
         return false
     }
 
-    private fun downloadAndInstallUpdate(apkUrl: String) {
+    private fun downloadAndInstallUpdate(apkUrl: String, remoteVersion: String = "") {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !packageManager.canRequestPackageInstalls()) {
             Toast.makeText(this, "Allow MELOX to install updates, then try again.", Toast.LENGTH_LONG).show()
             startActivity(
@@ -5575,11 +5776,82 @@ class BrowserActivity : AppCompatActivity() {
             return
         }
 
-        val progressDialog = AlertDialog.Builder(this)
-            .setTitle("Downloading Update")
-            .setMessage("Starting download...")
-            .setCancelable(false)
-            .create()
+        val dp = resources.displayMetrics.density
+        val progressDialog = android.app.Dialog(this).apply {
+            requestWindowFeature(android.view.Window.FEATURE_NO_TITLE)
+            setCancelable(false)
+            window?.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(Color.TRANSPARENT))
+        }
+        val card = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+            background = android.graphics.drawable.GradientDrawable().apply {
+                cornerRadius = 22 * dp
+                setColor(Color.parseColor("#13131A"))
+                setStroke((1 * dp).toInt(), Color.parseColor("#27272A"))
+            }
+            setPadding((22 * dp).toInt(), (24 * dp).toInt(), (22 * dp).toInt(), (22 * dp).toInt())
+        }
+        card.addView(android.widget.ImageView(this).apply {
+            setImageResource(R.mipmap.ic_launcher)
+            layoutParams = LinearLayout.LayoutParams((46 * dp).toInt(), (46 * dp).toInt()).apply {
+                bottomMargin = (10 * dp).toInt()
+            }
+        })
+        val titleTv = TextView(this).apply {
+            text = if (remoteVersion.isNotBlank()) "Updating to v$remoteVersion" else "Downloading Update"
+            setTextColor(Color.WHITE)
+            textSize = 17f
+            setTypeface(typeface, android.graphics.Typeface.BOLD)
+        }
+        val statusTv = TextView(this).apply {
+            text = "Connecting..."
+            setTextColor(Color.parseColor("#A1A1AA"))
+            textSize = 12.5f
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply {
+                topMargin = (6 * dp).toInt()
+                bottomMargin = (14 * dp).toInt()
+            }
+        }
+        val pBar = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
+            max = 100
+            progress = 0
+            progressTintList = android.content.res.ColorStateList.valueOf(Color.parseColor("#10B981"))
+            progressBackgroundTintList = android.content.res.ColorStateList.valueOf(Color.parseColor("#27272A"))
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                (8 * dp).toInt()
+            )
+        }
+        val pctTv = TextView(this).apply {
+            text = "0%"
+            setTextColor(Color.parseColor("#10B981"))
+            textSize = 12.5f
+            setTypeface(typeface, android.graphics.Typeface.BOLD)
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = (8 * dp).toInt() }
+        }
+        card.addView(titleTv)
+        card.addView(statusTv)
+        card.addView(pBar)
+        card.addView(pctTv)
+        val wrap = FrameLayout(this).apply {
+            setPadding((24 * dp).toInt(), 0, (24 * dp).toInt(), 0)
+            addView(card, FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ))
+        }
+        progressDialog.setContentView(wrap)
+        progressDialog.window?.setLayout(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.WRAP_CONTENT
+        )
         progressDialog.show()
 
         thread {
@@ -5621,10 +5893,14 @@ class BrowserActivity : AppCompatActivity() {
                             output.write(buffer, 0, read)
                             downloaded += read
                             if (totalBytes > 0) {
-                                val pct = ((downloaded * 100) / totalBytes).toInt()
+                                val pct = ((downloaded * 100) / totalBytes).toInt().coerceIn(0, 100)
+                                val dlKb = downloaded / 1024L
+                                val totKb = totalBytes / 1024L
                                 runOnUiThread {
                                     if (progressDialog.isShowing) {
-                                        progressDialog.setMessage("Downloading... $pct%")
+                                        pBar.progress = pct
+                                        pctTv.text = "$pct%"
+                                        statusTv.text = "Downloading... $dlKb KB / $totKb KB"
                                     }
                                 }
                             }
@@ -5633,7 +5909,12 @@ class BrowserActivity : AppCompatActivity() {
                 }
 
                 runOnUiThread {
-                    if (progressDialog.isShowing) progressDialog.dismiss()
+                    if (progressDialog.isShowing) {
+                        pBar.progress = 100
+                        pctTv.text = "100%"
+                        statusTv.text = "Opening installer..."
+                        progressDialog.dismiss()
+                    }
                     val contentUri = FileProvider.getUriForFile(
                         this,
                         "${packageName}.fileprovider",
