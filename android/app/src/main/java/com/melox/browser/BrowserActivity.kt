@@ -289,12 +289,25 @@ class BrowserActivity : AppCompatActivity() {
                             return;
                           }
                           if (host === 'music.youtube.com') {
-                            var ymNext = document.querySelector('ytmusic-player-bar .next-button button, ytmusic-player-bar .next-button, tp-yt-paper-icon-button.next-button, .next-button button, .next-button');
-                            if (ymNext) {
-                              ymNext.click();
-                              if (window.__meloxForceNotify) { setTimeout(window.__meloxForceNotify, 400); setTimeout(window.__meloxForceNotify, 1200); }
-                              return;
+                            var handledNext = false;
+                            if (window.__meloxActionHandlers && window.__meloxActionHandlers.nexttrack) {
+                              try { window.__meloxActionHandlers.nexttrack(); handledNext = true; } catch(_){}
                             }
+                            if (!handledNext) {
+                              var ytmMpN = document.getElementById('movie_player');
+                              if (ytmMpN && typeof ytmMpN.nextVideo === 'function') {
+                                try { ytmMpN.nextVideo(); handledNext = true; } catch(_){}
+                              }
+                            }
+                            if (!handledNext) {
+                              var ymNext = document.querySelector('ytmusic-player-bar .next-button button, ytmusic-player-bar .next-button, tp-yt-paper-icon-button.next-button, button[aria-label*="Next" i], .next-button button, .next-button');
+                              if (ymNext) {
+                                try { ymNext.click(); } catch(_){}
+                                try { ymNext.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true })); } catch(_){}
+                              }
+                            }
+                            if (window.__meloxForceNotify) { setTimeout(window.__meloxForceNotify, 450); setTimeout(window.__meloxForceNotify, 1100); setTimeout(window.__meloxForceNotify, 1800); }
+                            return;
                           }
                           var mp = document.getElementById('movie_player');
                           if (mp && typeof mp.nextVideo === 'function') { try { mp.nextVideo(); return; } catch(_){} }
@@ -317,12 +330,25 @@ class BrowserActivity : AppCompatActivity() {
                             return;
                           }
                           if (host === 'music.youtube.com') {
-                            var ymPrev = document.querySelector('ytmusic-player-bar .previous-button button, ytmusic-player-bar .previous-button, tp-yt-paper-icon-button.previous-button, .previous-button button, .previous-button');
-                            if (ymPrev) {
-                              ymPrev.click();
-                              if (window.__meloxForceNotify) { setTimeout(window.__meloxForceNotify, 400); setTimeout(window.__meloxForceNotify, 1200); }
-                              return;
+                            var handledPrev = false;
+                            if (window.__meloxActionHandlers && window.__meloxActionHandlers.previoustrack) {
+                              try { window.__meloxActionHandlers.previoustrack(); handledPrev = true; } catch(_){}
                             }
+                            if (!handledPrev) {
+                              var ytmMpP = document.getElementById('movie_player');
+                              if (ytmMpP && typeof ytmMpP.previousVideo === 'function') {
+                                try { ytmMpP.previousVideo(); handledPrev = true; } catch(_){}
+                              }
+                            }
+                            if (!handledPrev) {
+                              var ymPrev = document.querySelector('ytmusic-player-bar .previous-button button, ytmusic-player-bar .previous-button, tp-yt-paper-icon-button.previous-button, button[aria-label*="Previous" i], .previous-button button, .previous-button');
+                              if (ymPrev) {
+                                try { ymPrev.click(); } catch(_){}
+                                try { ymPrev.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true })); } catch(_){}
+                              }
+                            }
+                            if (window.__meloxForceNotify) { setTimeout(window.__meloxForceNotify, 450); setTimeout(window.__meloxForceNotify, 1100); setTimeout(window.__meloxForceNotify, 1800); }
+                            return;
                           }
                           var mp = document.getElementById('movie_player');
                           if (mp && typeof mp.previousVideo === 'function') { try { mp.previousVideo(); return; } catch(_){} }
