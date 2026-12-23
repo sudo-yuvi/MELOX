@@ -67,6 +67,7 @@ class PlaybackService : Service() {
 
     private var currentTitle = "Melox Player"
     private var currentSubtitle = "Playing media"
+    private var lastSongName = ""
     private var isPlaying = false
     private var currentArtworkUrl = ""
     private var currentArtwork: Bitmap? = null
@@ -80,10 +81,14 @@ class PlaybackService : Service() {
         mediaSession = MediaSessionCompat(this, "MeloxPlayerMedia").apply {
             setCallback(object : MediaSessionCompat.Callback() {
                 override fun onPlay() {
+                    isPlaying = true
+                    updateSessionAndNotification()
                     onCommandFromNotification?.invoke("play")
                 }
 
                 override fun onPause() {
+                    isPlaying = false
+                    updateSessionAndNotification()
                     onCommandFromNotification?.invoke("pause")
                 }
 
@@ -112,19 +117,35 @@ class PlaybackService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_UPDATE -> {
-                val newTitle = intent.getStringExtra(EXTRA_TITLE)?.takeIf { it.isNotBlank() } ?: currentTitle
-                val titleChanged = newTitle != currentTitle
-                currentTitle = newTitle
-                currentSubtitle = intent.getStringExtra(EXTRA_SUBTITLE)?.takeIf { it.isNotBlank() } ?: currentSubtitle
+                val rawTitle = intent.getStringExtra(EXTRA_TITLE)?.trim().orEmpty()
+                val cleanSong = rawTitle
+                    .replace(Regex("""\s*[-•|–]\s*(YouTube Music|YouTube|Spotify).*$""", RegexOption.IGNORE_CASE), "")
+                    .replace(Regex("""^(YouTube Music|YouTube|Spotify)\s*[-•|–]\s*""", RegexOption.IGNORE_CASE), "")
+                    .trim()
+                val isUrlLike = cleanSong.contains(".com", ignoreCase = true) ||
+                    cleanSong.contains(".org", ignoreCase = true) ||
+                    cleanSong.contains(".net", ignoreCase = true) ||
+                    cleanSong.contains("http", ignoreCase = true) ||
+                    cleanSong.contains("www.", ignoreCase = true)
+                val newSong = if (cleanSong.isNotBlank() && !isUrlLike) cleanSong else lastSongName.ifBlank { "Melox Player" }
+                val titleChanged = newSong != lastSongName
+                lastSongName = newSong
+                currentTitle = "Melox Player"
+                currentSubtitle = newSong
                 isPlaying = intent.getBooleanExtra(EXTRA_IS_PLAYING, false)
                 val dur = intent.getLongExtra(EXTRA_DURATION_MS, -1L)
-                if (dur > 0L) currentDurationMs = dur
+                if (dur > 0L) {
+                    currentDurationMs = dur
+                } else if (titleChanged) {
+                    currentDurationMs = -1L
+                }
                 val pos = intent.getLongExtra(EXTRA_POSITION_MS, -1L)
-                currentPositionMs = if (pos >= 0L) pos else PlaybackStateCompat.PLAYBACK_POSITION_UNKNOWN
+                currentPositionMs = if (pos >= 0L) pos else if (titleChanged) 0L else currentPositionMs
 
                 val newArtUrl = intent.getStringExtra(EXTRA_ARTWORK_URL)?.trim() ?: ""
                 if (newArtUrl.isNotEmpty() && newArtUrl != currentArtworkUrl) {
                     currentArtworkUrl = newArtUrl
+                    currentArtwork = null
                     fetchArtworkAsync(newArtUrl)
                 } else if (newArtUrl.isEmpty() && titleChanged) {
                     currentArtworkUrl = ""
@@ -132,8 +153,16 @@ class PlaybackService : Service() {
                 }
                 updateSessionAndNotification()
             }
-            ACTION_PLAY -> onCommandFromNotification?.invoke("play")
-            ACTION_PAUSE -> onCommandFromNotification?.invoke("pause")
+            ACTION_PLAY -> {
+                isPlaying = true
+                updateSessionAndNotification()
+                onCommandFromNotification?.invoke("play")
+            }
+            ACTION_PAUSE -> {
+                isPlaying = false
+                updateSessionAndNotification()
+                onCommandFromNotification?.invoke("pause")
+            }
             ACTION_NEXT -> onCommandFromNotification?.invoke("next")
             ACTION_PREVIOUS -> onCommandFromNotification?.invoke("previous")
             ACTION_STOP -> stopPlaybackService()
@@ -144,23 +173,55 @@ class PlaybackService : Service() {
     private fun fetchArtworkAsync(urlStr: String) {
         thread {
             try {
-                val conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
-                    connectTimeout = 5000
-                    readTimeout = 5000
-                    instanceFollowRedirects = true
+                val rawBmp: Bitmap? = if (urlStr.startsWith("data:image", ignoreCase = true)) {
+                    val commaIdx = urlStr.indexOf(',')
+                    if (commaIdx > 0) {
+                        val bytes = android.util.Base64.decode(urlStr.substring(commaIdx + 1), android.util.Base64.DEFAULT)
+                        BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+                    } else null
+                } else {
+                    val conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
+                        connectTimeout = 8000
+                        readTimeout = 8000
+                        instanceFollowRedirects = true
+                        setRequestProperty(
+                            "User-Agent",
+                            "Mozilla/5.0 (Linux; Android 13; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36"
+                        )
+                        setRequestProperty("Accept", "image/webp,image/png,image/jpeg,image/*;q=0.8")
+                    }
+                    try {
+                        if (conn.responseCode in 200..299) {
+                            conn.inputStream.use { BitmapFactory.decodeStream(it) }
+                        } else null
+                    } finally {
+                        conn.disconnect()
+                    }
                 }
-                if (conn.responseCode in 200..299) {
-                    val bmp = conn.inputStream.use { BitmapFactory.decodeStream(it) }
-                    if (bmp != null && urlStr == currentArtworkUrl) {
-                        mainHandler.post {
+                if (rawBmp != null && urlStr == currentArtworkUrl) {
+                    val maxDim = 512
+                    val bmp = if (rawBmp.width > maxDim || rawBmp.height > maxDim) {
+                        val scale = maxDim.toFloat() / maxOf(rawBmp.width, rawBmp.height).toFloat()
+                        val w = (rawBmp.width * scale).toInt().coerceAtLeast(1)
+                        val h = (rawBmp.height * scale).toInt().coerceAtLeast(1)
+                        Bitmap.createScaledBitmap(rawBmp, w, h, true).also {
+                            if (it != rawBmp) rawBmp.recycle()
+                        }
+                    } else rawBmp
+                    mainHandler.post {
+                        if (urlStr == currentArtworkUrl) {
                             currentArtwork = bmp
                             updateSessionAndNotification()
                         }
                     }
+                } else if (urlStr == currentArtworkUrl) {
+                    // Allow retry on the next media state update
+                    currentArtworkUrl = ""
                 }
-                conn.disconnect()
             } catch (_: Exception) {
-                // Keep previous or default icon if artwork fetch fails
+                if (urlStr == currentArtworkUrl) {
+                    currentArtworkUrl = ""
+                }
             }
         }
     }
@@ -200,10 +261,8 @@ class PlaybackService : Service() {
         if (currentDurationMs > 0L) {
             metaBuilder.putLong(MediaMetadataCompat.METADATA_KEY_DURATION, currentDurationMs)
         }
-        currentArtwork?.let { bmp ->
-            metaBuilder.putBitmap(MediaMetadataCompat.METADATA_KEY_ALBUM_ART, bmp)
-            metaBuilder.putBitmap(MediaMetadataCompat.METADATA_KEY_DISPLAY_ICON, bmp)
-        }
+        metaBuilder.putBitmap(MediaMetadataCompat.METADATA_KEY_ALBUM_ART, currentArtwork)
+        metaBuilder.putBitmap(MediaMetadataCompat.METADATA_KEY_DISPLAY_ICON, currentArtwork)
         mediaSession.setMetadata(metaBuilder.build())
 
         val notification = MediaNotification.build(
