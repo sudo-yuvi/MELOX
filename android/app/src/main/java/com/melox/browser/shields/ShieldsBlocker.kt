@@ -294,11 +294,16 @@ object ShieldsBlocker {
                 host.startsWith("log.") ||
                 host.startsWith("pixel.") ||
                 host.startsWith("crashdump.") ||
+                host.contains("ad-logic") ||
                 rawPath.contains("/ads/") ||
+                rawPath.contains("/ads/v") ||
                 rawPath.contains("/ad-logic/") ||
                 rawPath.contains("/adlogic/") ||
+                rawPath.contains("/esperanto/spotify.ads") ||
                 rawPath.contains("/gabo-receiver-service/") ||
-                rawPath.contains("/sponsored")
+                rawPath.contains("/sponsored") ||
+                rawPath.contains("/hpto") ||
+                rawPath.contains("/leaderboard")
             )
         if (isSpotifyAdEndpoint) {
             blockedCount.incrementAndGet()
@@ -369,8 +374,19 @@ object ShieldsBlocker {
     }
 
     fun emptyResponse(uri: Uri? = null): WebResourceResponse {
+        val full = uri?.toString()?.lowercase() ?: ""
         val path = uri?.path?.lowercase() ?: ""
-        if (path.contains("ad_break") || path.contains("get_midroll_info")) {
+        if (path.contains("ad_break") ||
+            path.contains("get_midroll_info") ||
+            (full.contains("spotify.com") && (
+                full.contains("/ads/") ||
+                    full.contains("/ad-logic/") ||
+                    full.contains("/adlogic/") ||
+                    full.contains("/esperanto/spotify.ads") ||
+                    full.contains("/sponsored") ||
+                    full.contains("/hpto")
+                ))
+        ) {
             return WebResourceResponse(
                 "application/json",
                 "utf-8",

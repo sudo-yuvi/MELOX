@@ -4541,6 +4541,18 @@ class BrowserActivity : AppCompatActivity() {
                 if (origFetch) {
                   window.fetch = function(input, init) {
                     var url = (typeof input === 'string') ? input : (input && input.url) || '';
+                    if (window.__meloxShieldsEnabled && url && /spotify\.com/i.test(url)) {
+                      var lu = url.toLowerCase();
+                      if (lu.indexOf('/ads/') !== -1 || lu.indexOf('/ad-logic/') !== -1 ||
+                          lu.indexOf('/adlogic/') !== -1 || lu.indexOf('/esperanto/spotify.ads') !== -1 ||
+                          lu.indexOf('/sponsored') !== -1 || lu.indexOf('/hpto') !== -1 ||
+                          lu.indexOf('adeventtracker.spotify.com') !== -1) {
+                        return Promise.resolve(new Response('{}', {
+                          status: 200,
+                          headers: { 'content-type': 'application/json' }
+                        }));
+                      }
+                    }
                     return origFetch.apply(this, arguments).then(function(res) {
                       if (window.__meloxShieldsEnabled && res.ok && url.indexOf('/youtubei/v1/player') !== -1) {
                         var ct = (res.headers && res.headers.get && res.headers.get('content-type')) || '';
@@ -4934,36 +4946,53 @@ class BrowserActivity : AppCompatActivity() {
                     window.__meloxMutedAd = false;
                   }
                   if (location.hostname.indexOf('spotify.com') !== -1) {
-                    var adInfo = document.querySelector('[data-testid="context-item-info-ad"], [data-testid="context-item-info-ad-subtitle"], [data-testid="ad-title"]');
                     var adInfoVis = false;
-                    if (adInfo) {
-                      var ar = adInfo.getBoundingClientRect();
-                      var acs = window.getComputedStyle(adInfo);
-                      adInfoVis = ar.width > 0 && ar.height > 0 && acs.display !== 'none' && acs.visibility !== 'hidden';
-                    }
+                    document.querySelectorAll('[data-testid="context-item-info-ad"], [data-testid="context-item-info-ad-subtitle"], [data-testid="ad-title"], [data-testid="ad-badge"]').forEach(function(adEl) {
+                      if (adInfoVis) return;
+                      var ar = adEl.getBoundingClientRect();
+                      var acs = window.getComputedStyle(adEl);
+                      if (ar.width > 0 && ar.height > 0 && acs && acs.display !== 'none' && acs.visibility !== 'hidden') {
+                        adInfoVis = true;
+                      }
+                    });
                     var mdAd = navigator.mediaSession && navigator.mediaSession.metadata &&
-                      (/^(advertisement|sponsored)\b/i.test((navigator.mediaSession.metadata.title || '').trim()) ||
-                       /^(advertisement|sponsored)\b/i.test((navigator.mediaSession.metadata.artist || '').trim()));
+                      (/^(advertisement|sponsored|spotify ad)\b/i.test((navigator.mediaSession.metadata.title || '').trim()) ||
+                       /^(advertisement|sponsored|spotify)\b/i.test((navigator.mediaSession.metadata.artist || '').trim()) &&
+                       /advertisement|sponsored/i.test((navigator.mediaSession.metadata.title || '').trim()));
                     var domAd = false;
                     if (!adInfoVis && !mdAd) {
-                      var np = document.querySelector('[data-testid="now-playing-bar"], [data-testid="now-playing-widget"]');
-                      if (np) {
+                      var npList = document.querySelectorAll('[data-testid="now-playing-bar"], [data-testid="now-playing-widget"]');
+                      npList.forEach(function(np) {
+                        if (domAd) return;
                         var npTxt = (np.textContent || '').trim().toLowerCase();
                         if (/^(advertisement|sponsored)\b/.test(npTxt)) domAd = true;
-                      }
+                      });
                     }
-                    var spAd = Boolean(adInfoVis || mdAd || domAd || (document.title && /^(advertisement|sponsored)\b/i.test(document.title.trim())));
+                    var spLinkAd = false;
+                    if (!adInfoVis && !mdAd && !domAd) {
+                      document.querySelectorAll('a[href*="adclick"], a[href*="/redirect/ad"], button[aria-label*="Learn more" i]').forEach(function(la) {
+                        if (spLinkAd) return;
+                        var lr = la.getBoundingClientRect();
+                        if (lr.width > 0 && lr.height > 0 && lr.top > window.innerHeight * 0.45) spLinkAd = true;
+                      });
+                    }
+                    var spAd = Boolean(adInfoVis || mdAd || domAd || spLinkAd || (document.title && /^(advertisement|sponsored)\b/i.test(document.title.trim())));
                     var spMediaArr = [];
                     if (window.__meloxActiveMediaEl) spMediaArr.push(window.__meloxActiveMediaEl);
                     document.querySelectorAll('audio, video').forEach(function(el) {
                       if (spMediaArr.indexOf(el) === -1) spMediaArr.push(el);
                     });
+                    var spPrDesc = null;
+                    try { spPrDesc = Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, 'playbackRate'); } catch (_) {}
                     if (spAd) {
                       spMediaArr.forEach(function(m) {
                         if (!m.muted) { m.muted = true; window.__meloxMutedSpAd = true; }
-                        try { if (m.playbackRate !== 16) m.playbackRate = 16; } catch (_) {}
                         try {
-                          if (isFinite(m.duration) && m.duration > 0 && m.currentTime < m.duration - 0.5) {
+                          if (spPrDesc && spPrDesc.set) spPrDesc.set.call(m, 16);
+                          else m.playbackRate = 16;
+                        } catch (_) {}
+                        try {
+                          if (isFinite(m.duration) && m.duration > 0 && m.currentTime < m.duration - 0.3) {
                             m.currentTime = m.duration;
                           }
                         } catch (_) {}
@@ -4973,12 +5002,15 @@ class BrowserActivity : AppCompatActivity() {
                     } else if (window.__meloxMutedSpAd) {
                       spMediaArr.forEach(function(m) {
                         m.muted = false;
-                        try { if (m.playbackRate !== 1) m.playbackRate = 1; } catch (_) {}
+                        try {
+                          if (spPrDesc && spPrDesc.set) spPrDesc.set.call(m, 1);
+                          else m.playbackRate = 1;
+                        } catch (_) {}
                       });
                       window.__meloxMutedSpAd = false;
                     }
                   }
-                }, 400);
+                }, 250);
               }
             })();
         """.trimIndent()
