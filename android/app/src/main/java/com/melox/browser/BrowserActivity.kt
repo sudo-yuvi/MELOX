@@ -372,23 +372,39 @@ class BrowserActivity : AppCompatActivity() {
                         (function(){
                           var host = location.hostname || '';
                           if (host.indexOf('spotify.com') !== -1) {
-                            var spPrev = document.querySelector('[data-testid="control-button-skip-back"], button[aria-label="Previous" i], button[aria-label*="Skip to previous" i], button[aria-label*="Previous track" i]');
-                            if (spPrev && !spPrev.disabled) {
-                              spPrev.click();
-                              if (window.__meloxForceNotify) { setTimeout(window.__meloxForceNotify, 500); setTimeout(window.__meloxForceNotify, 1300); }
-                              return;
-                            }
-                            if (window.__meloxActionHandlers && window.__meloxActionHandlers.previoustrack) {
-                              try {
-                                window.__meloxActionHandlers.previoustrack();
-                                if (window.__meloxForceNotify) { setTimeout(window.__meloxForceNotify, 500); setTimeout(window.__meloxForceNotify, 1300); }
-                                return;
-                              } catch(_){}
-                            }
                             var spActP = window.__meloxActiveMediaEl;
-                            if (spActP && isFinite(spActP.duration) && spActP.duration > 0) {
+                            var wasPastStart = Boolean(spActP && isFinite(spActP.currentTime) && spActP.currentTime > 2.5);
+                            function findSpPrevBtn() {
+                              var list = document.querySelectorAll('[data-testid="control-button-skip-back"], button[aria-label="Previous" i], button[aria-label*="Skip to previous" i], button[aria-label*="Previous track" i]');
+                              for (var i = 0; i < list.length; i++) {
+                                var b = list[i];
+                                if (!b.disabled && b.getAttribute('aria-disabled') !== 'true') return b;
+                              }
+                              return null;
+                            }
+                            function triggerSpPrev() {
+                              var h = window.__meloxActionHandlers && window.__meloxActionHandlers.previoustrack;
+                              if (h) {
+                                try { h(); return true; } catch(_){}
+                              }
+                              var btn = findSpPrevBtn();
+                              if (btn) {
+                                try { btn.click(); } catch(_){}
+                                try { btn.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true })); } catch(_){}
+                                return true;
+                              }
+                              return false;
+                            }
+                            var didPrev = triggerSpPrev();
+                            if (didPrev && wasPastStart) {
+                              setTimeout(triggerSpPrev, 180);
+                            } else if (!didPrev && spActP && isFinite(spActP.duration) && spActP.duration > 0) {
                               try { spActP.currentTime = 0; } catch(_){}
-                              if (window.__meloxForceNotify) { setTimeout(window.__meloxForceNotify, 500); setTimeout(window.__meloxForceNotify, 1200); }
+                            }
+                            if (window.__meloxForceNotify) {
+                              setTimeout(window.__meloxForceNotify, 450);
+                              setTimeout(window.__meloxForceNotify, 1100);
+                              setTimeout(window.__meloxForceNotify, 1800);
                             }
                             return;
                           }
@@ -1774,20 +1790,67 @@ class BrowserActivity : AppCompatActivity() {
         var downY = 0f
         var startedInPlayer = false
         var swipeMinimized = false
+        var pullReady = false
+        var pullTriggered = false
+        var canPullRefresh = false
+        val pullThresholdPx = 92f * swipeDensity
+        val pullShowPx = 28f * swipeDensity
+        val pullBadge = TextView(this).apply {
+            text = "↻"
+            textSize = 18f
+            setTextColor(Color.parseColor("#10B981"))
+            gravity = Gravity.CENTER
+            background = android.graphics.drawable.GradientDrawable().apply {
+                shape = android.graphics.drawable.GradientDrawable.OVAL
+                setColor(Color.parseColor("#18181B"))
+                setStroke((1 * swipeDensity).toInt(), Color.parseColor("#2E2E38"))
+            }
+            visibility = View.GONE
+            alpha = 0f
+            layoutParams = FrameLayout.LayoutParams(
+                (38 * swipeDensity).toInt(),
+                (38 * swipeDensity).toInt(),
+                Gravity.TOP or Gravity.CENTER_HORIZONTAL
+            ).apply {
+                topMargin = (14 * swipeDensity).toInt()
+            }
+        }
+        webContainer.addView(pullBadge)
+        fun hidePullBadge() {
+            pullBadge.animate().cancel()
+            pullBadge.animate().alpha(0f).setDuration(140L).withEndAction {
+                pullBadge.visibility = View.GONE
+                pullBadge.translationY = 0f
+                pullBadge.rotation = 0f
+            }.start()
+        }
+        fun isAllowedPullRefresh(t: BrowserTab): Boolean {
+            if (homeChooserContainer.visibility == View.VISIBLE || customView != null) return false
+            if (t.modeHomeUrl == null) return true
+            val cur = try { Uri.parse(t.url) } catch (_: Exception) { null }
+            val p = cur?.path.orEmpty()
+            return p.isEmpty() || p == "/" || p == "/home"
+        }
         wv.setOnTouchListener { v, ev ->
             when (ev.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
                     downX = ev.x
                     downY = ev.y
                     swipeMinimized = false
+                    pullReady = false
+                    pullTriggered = false
                     val isWatch = tab == activeTab &&
                         tab.modeHomeUrl == YOUTUBE_URL &&
                         customView == null &&
                         (tab.url.contains("/watch") || tab.url.contains("/shorts"))
                     startedInPlayer = isWatch && ev.y <= (v.height * 0.42f)
+                    canPullRefresh = !startedInPlayer && tab == activeTab && v.scrollY <= 5 && isAllowedPullRefresh(tab)
                 }
                 MotionEvent.ACTION_POINTER_DOWN -> {
                     startedInPlayer = false
+                    canPullRefresh = false
+                    pullReady = false
+                    hidePullBadge()
                     tab.webView.evaluateJavascript(
                         "(function(){ window.__meloxMultiTouchCooldown = Date.now() + 2000; if (window.__meloxStop2xHold) window.__meloxStop2xHold(); })();",
                         null
@@ -1796,6 +1859,9 @@ class BrowserActivity : AppCompatActivity() {
                 MotionEvent.ACTION_MOVE -> {
                     if (ev.pointerCount >= 2) {
                         startedInPlayer = false
+                        canPullRefresh = false
+                        pullReady = false
+                        hidePullBadge()
                         tab.webView.evaluateJavascript(
                             "(function(){ window.__meloxMultiTouchCooldown = Date.now() + 2000; if (window.__meloxStop2xHold) window.__meloxStop2xHold(); })();",
                             null
@@ -1812,12 +1878,40 @@ class BrowserActivity : AppCompatActivity() {
                             v.post { handleYouTubeSwipeDown() }
                             return@setOnTouchListener true
                         }
+                    } else if (canPullRefresh && ev.pointerCount == 1 && v.scrollY <= 5) {
+                        val dy = ev.y - downY
+                        val dx = ev.x - downX
+                        if (dy > pullShowPx && dy > kotlin.math.abs(dx) * 1.5f) {
+                            pullReady = true
+                            val clamped = (dy - pullShowPx).coerceAtMost(pullThresholdPx)
+                            val frac = (clamped / pullThresholdPx).coerceIn(0f, 1f)
+                            pullBadge.visibility = View.VISIBLE
+                            pullBadge.alpha = (0.35f + frac * 0.65f)
+                            pullBadge.translationY = clamped * 0.55f
+                            pullBadge.rotation = frac * 220f
+                            pullBadge.bringToFront()
+                            pullTriggered = dy >= pullThresholdPx
+                        } else if (dy < 0 && pullReady) {
+                            pullReady = false
+                            pullTriggered = false
+                            hidePullBadge()
+                        }
                     } else if (ev.pointerCount > 1) {
                         startedInPlayer = false
+                        canPullRefresh = false
                     }
                 }
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                     startedInPlayer = false
+                    if (ev.actionMasked == MotionEvent.ACTION_UP && pullTriggered && canPullRefresh && tab == activeTab) {
+                        pullBadge.animate().rotationBy(360f).setDuration(350L).withEndAction { hidePullBadge() }.start()
+                        tab.webView.reload()
+                    } else if (pullReady) {
+                        hidePullBadge()
+                    }
+                    canPullRefresh = false
+                    pullReady = false
+                    pullTriggered = false
                 }
             }
             false
@@ -1853,7 +1947,12 @@ class BrowserActivity : AppCompatActivity() {
                     }
                     return true
                 }
-                if (ShieldsBlocker.shouldBlock(request?.url)) {
+                val pageHost = try { Uri.parse(tab.url).host } catch (_: Exception) { null }
+                val targetHost = request?.url?.host
+                val isCrossDomain = !pageHost.isNullOrBlank() && !targetHost.isNullOrBlank() &&
+                    !targetHost.equals(pageHost, ignoreCase = true) &&
+                    !targetHost.endsWith(".$pageHost", ignoreCase = true)
+                if (ShieldsBlocker.shouldBlock(request?.url, pageHost, isMainFrame = !isCrossDomain)) {
                     return true
                 }
                 if (tab.isPrivate && isLoginUrl(raw)) {
@@ -4088,9 +4187,24 @@ class BrowserActivity : AppCompatActivity() {
             text = "✕"
             textSize = 16f
             setTextColor(Color.parseColor("#A1A1AA"))
-            setPadding((8 * dp).toInt(), (4 * dp).toInt(), (8 * dp).toInt(), (4 * dp).toInt())
+            setPadding((6 * dp).toInt(), (4 * dp).toInt(), (6 * dp).toInt(), (4 * dp).toInt())
             visibility = if (currentText.isNotEmpty()) View.VISIBLE else View.GONE
             setOnClickListener { input.setText("") }
+        }
+        val goBtn = TextView(this).apply {
+            text = "Go"
+            textSize = 13f
+            setTextColor(Color.parseColor("#04150E"))
+            setTypeface(typeface, android.graphics.Typeface.BOLD)
+            background = android.graphics.drawable.GradientDrawable().apply {
+                cornerRadius = 999 * dp
+                setColor(Color.parseColor("#10B981"))
+            }
+            setPadding((14 * dp).toInt(), (6 * dp).toInt(), (14 * dp).toInt(), (6 * dp).toInt())
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { marginStart = (4 * dp).toInt() }
         }
         input.addTextChangedListener(object : android.text.TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
@@ -4102,11 +4216,27 @@ class BrowserActivity : AppCompatActivity() {
         fun submitQuery(raw: String) {
             val q = raw.trim()
             if (q.isEmpty()) return
+            val imm = getSystemService(INPUT_METHOD_SERVICE) as InputMethodManager
+            imm.hideSoftInputFromWindow(input.windowToken, 0)
             dialog.dismiss()
+            if (tabs.isNotEmpty()) {
+                val curIdx = activeTabIndex.coerceIn(0, tabs.lastIndex)
+                tabs.forEachIndexed { idx, t ->
+                    t.webView.visibility = if (idx == curIdx) View.VISIBLE else View.GONE
+                }
+                homeChooserContainer.visibility = View.GONE
+                toolbar.visibility = if (activeTab.modeHomeUrl == null) View.VISIBLE else View.GONE
+                urlBar.clearFocus()
+                webView.bringToFront()
+            }
             navigateToInput(q)
         }
+        goBtn.setOnClickListener { submitQuery(input.text.toString()) }
         input.setOnEditorActionListener { _, actionId, event ->
             val isEnter = actionId == EditorInfo.IME_ACTION_GO ||
+                actionId == EditorInfo.IME_ACTION_SEARCH ||
+                actionId == EditorInfo.IME_ACTION_DONE ||
+                actionId == EditorInfo.IME_ACTION_SEND ||
                 (event?.keyCode == KeyEvent.KEYCODE_ENTER && event.action == KeyEvent.ACTION_DOWN)
             if (isEnter) {
                 submitQuery(input.text.toString())
@@ -4116,6 +4246,7 @@ class BrowserActivity : AppCompatActivity() {
         pill.addView(backBtn)
         pill.addView(input)
         pill.addView(clearBtn)
+        pill.addView(goBtn)
         topBar.addView(pill)
         root.addView(topBar)
 
@@ -4127,54 +4258,238 @@ class BrowserActivity : AppCompatActivity() {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
-        val prefs = getSharedPreferences("melox_searches", MODE_PRIVATE)
-        val raw = prefs.getString("items", "[]") ?: "[]"
-        val arr = try { JSONArray(raw) } catch (_: Exception) { JSONArray() }
-        val chips = mutableListOf<String>()
-        for (i in 0 until arr.length()) {
-            val q = arr.optJSONObject(i)?.optString("q")?.trim().orEmpty()
-            if (q.isNotEmpty() && chips.size < 8) chips.add(q)
-        }
-        if (chips.isEmpty()) {
-            chips.addAll(listOf("google.com", "youtube.com", "wikipedia.org", "github.com"))
-        }
-        for (q in chips) {
-            val display = q.removePrefix("https://").removePrefix("http://").removePrefix("www.")
-            val letter = display.firstOrNull()?.uppercaseChar()?.toString() ?: "S"
-            val item = LinearLayout(this).apply {
-                orientation = LinearLayout.VERTICAL
-                gravity = Gravity.CENTER
-                setPadding((8 * dp).toInt(), (4 * dp).toInt(), (8 * dp).toInt(), (4 * dp).toInt())
-                setOnClickListener { submitQuery(q) }
+
+        fun removeBookmarkByUrl(targetUrl: String) {
+            val prefs = getSharedPreferences("melox_bookmarks", MODE_PRIVATE)
+            val raw = prefs.getString("items", "[]") ?: "[]"
+            val arr = try { JSONArray(raw) } catch (_: Exception) { JSONArray() }
+            val updated = JSONArray()
+            for (i in 0 until arr.length()) {
+                val obj = arr.optJSONObject(i) ?: continue
+                if (obj.optString("url") != targetUrl) updated.put(obj)
             }
-            val circle = TextView(this).apply {
-                text = letter
-                textSize = 18f
+            prefs.edit().putString("items", updated.toString()).apply()
+        }
+
+        lateinit var renderBookmarksRow: () -> Unit
+
+        fun showAddBookmarkDialog() {
+            val addDlg = android.app.Dialog(this).apply {
+                requestWindowFeature(android.view.Window.FEATURE_NO_TITLE)
+                window?.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(Color.TRANSPARENT))
+            }
+            val card = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                background = android.graphics.drawable.GradientDrawable().apply {
+                    cornerRadius = 20 * dp
+                    setColor(Color.parseColor("#13131A"))
+                    setStroke((1 * dp).toInt(), Color.parseColor("#27272A"))
+                }
+                setPadding((20 * dp).toInt(), (20 * dp).toInt(), (20 * dp).toInt(), (18 * dp).toInt())
+            }
+            card.addView(TextView(this).apply {
+                text = "Add Favorite"
                 setTextColor(Color.WHITE)
+                textSize = 18f
+                setTypeface(typeface, android.graphics.Typeface.BOLD)
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply { bottomMargin = (14 * dp).toInt() }
+            })
+            fun themedInput(hintText: String): EditText {
+                return EditText(this).apply {
+                    hint = hintText
+                    setHintTextColor(Color.parseColor("#71717A"))
+                    setTextColor(Color.WHITE)
+                    textSize = 14f
+                    isSingleLine = true
+                    background = android.graphics.drawable.GradientDrawable().apply {
+                        cornerRadius = 12 * dp
+                        setColor(Color.parseColor("#18181B"))
+                        setStroke((1 * dp).toInt(), Color.parseColor("#27272A"))
+                    }
+                    setPadding((14 * dp).toInt(), (11 * dp).toInt(), (14 * dp).toInt(), (11 * dp).toInt())
+                    layoutParams = LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT
+                    ).apply { bottomMargin = (10 * dp).toInt() }
+                }
+            }
+            val nameInput = themedInput("Name (e.g. Google)")
+            val urlInput = themedInput("URL (e.g. google.com)").apply {
+                inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_URI
+            }
+            card.addView(nameInput)
+            card.addView(urlInput)
+
+            val btnRow = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply { topMargin = (8 * dp).toInt() }
+            }
+            val cancelBtn = TextView(this).apply {
+                text = "Cancel"
+                setTextColor(Color.parseColor("#D4D4D8"))
+                textSize = 14f
                 gravity = Gravity.CENTER
                 setTypeface(typeface, android.graphics.Typeface.BOLD)
                 background = android.graphics.drawable.GradientDrawable().apply {
+                    cornerRadius = 12 * dp
+                    setColor(Color.parseColor("#1F1F26"))
+                    setStroke((1 * dp).toInt(), Color.parseColor("#2E2E38"))
+                }
+                setPadding(0, (11 * dp).toInt(), 0, (11 * dp).toInt())
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                    marginEnd = (6 * dp).toInt()
+                }
+                setOnClickListener { addDlg.dismiss() }
+            }
+            val saveBtn = TextView(this).apply {
+                text = "Save"
+                setTextColor(Color.parseColor("#04150E"))
+                textSize = 14f
+                gravity = Gravity.CENTER
+                setTypeface(typeface, android.graphics.Typeface.BOLD)
+                background = android.graphics.drawable.GradientDrawable().apply {
+                    cornerRadius = 12 * dp
+                    setColor(Color.parseColor("#10B981"))
+                }
+                setPadding(0, (11 * dp).toInt(), 0, (11 * dp).toInt())
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                    marginStart = (6 * dp).toInt()
+                }
+                setOnClickListener {
+                    val rawUrl = urlInput.text.toString().trim()
+                    if (rawUrl.isEmpty()) {
+                        Toast.makeText(this@BrowserActivity, "Enter a URL", Toast.LENGTH_SHORT).show()
+                        return@setOnClickListener
+                    }
+                    val fullUrl = if (rawUrl.startsWith("http://") || rawUrl.startsWith("https://")) {
+                        rawUrl
+                    } else {
+                        "https://$rawUrl"
+                    }
+                    val name = nameInput.text.toString().trim().ifEmpty {
+                        rawUrl.removePrefix("https://").removePrefix("http://").removePrefix("www.")
+                    }
+                    recordJsonEntry("melox_bookmarks", name, fullUrl, 50)
+                    addDlg.dismiss()
+                    renderBookmarksRow()
+                }
+            }
+            btnRow.addView(cancelBtn)
+            btnRow.addView(saveBtn)
+            card.addView(btnRow)
+
+            val wrap = FrameLayout(this).apply {
+                setPadding((24 * dp).toInt(), 0, (24 * dp).toInt(), 0)
+                addView(card, FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                ))
+            }
+            addDlg.setContentView(wrap)
+            addDlg.window?.setLayout(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            )
+            addDlg.show()
+        }
+
+        renderBookmarksRow = {
+            row.removeAllViews()
+            val prefs = getSharedPreferences("melox_bookmarks", MODE_PRIVATE)
+            val raw = prefs.getString("items", "[]") ?: "[]"
+            val arr = try { JSONArray(raw) } catch (_: Exception) { JSONArray() }
+            for (i in 0 until arr.length()) {
+                val obj = arr.optJSONObject(i) ?: continue
+                val bUrl = obj.optString("url").trim()
+                if (bUrl.isEmpty()) continue
+                val bTitle = obj.optString("title").trim().ifEmpty {
+                    bUrl.removePrefix("https://").removePrefix("http://").removePrefix("www.")
+                }
+                val letter = bTitle.firstOrNull()?.uppercaseChar()?.toString() ?: "★"
+                val item = LinearLayout(this).apply {
+                    orientation = LinearLayout.VERTICAL
+                    gravity = Gravity.CENTER
+                    setPadding((8 * dp).toInt(), (4 * dp).toInt(), (8 * dp).toInt(), (4 * dp).toInt())
+                    setOnClickListener { submitQuery(bUrl) }
+                    setOnLongClickListener {
+                        AlertDialog.Builder(this@BrowserActivity)
+                            .setTitle("Remove Favorite")
+                            .setMessage("Remove \"$bTitle\"?")
+                            .setPositiveButton("Remove") { _, _ ->
+                                removeBookmarkByUrl(bUrl)
+                                renderBookmarksRow()
+                            }
+                            .setNegativeButton("Cancel", null)
+                            .show()
+                        true
+                    }
+                }
+                val circle = TextView(this).apply {
+                    text = letter
+                    textSize = 18f
+                    setTextColor(Color.WHITE)
+                    gravity = Gravity.CENTER
+                    setTypeface(typeface, android.graphics.Typeface.BOLD)
+                    background = android.graphics.drawable.GradientDrawable().apply {
+                        shape = android.graphics.drawable.GradientDrawable.OVAL
+                        setColor(Color.parseColor("#18181B"))
+                        setStroke((1 * dp).toInt(), Color.parseColor("#27272A"))
+                    }
+                    layoutParams = LinearLayout.LayoutParams((48 * dp).toInt(), (48 * dp).toInt())
+                }
+                val lbl = TextView(this).apply {
+                    text = bTitle
+                    textSize = 11f
+                    maxLines = 1
+                    ellipsize = android.text.TextUtils.TruncateAt.END
+                    setTextColor(Color.parseColor("#A1A1AA"))
+                    gravity = Gravity.CENTER
+                    layoutParams = LinearLayout.LayoutParams((64 * dp).toInt(), ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                        topMargin = (6 * dp).toInt()
+                    }
+                }
+                item.addView(circle)
+                item.addView(lbl)
+                row.addView(item)
+            }
+            val addItem = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER
+                setPadding((8 * dp).toInt(), (4 * dp).toInt(), (8 * dp).toInt(), (4 * dp).toInt())
+                setOnClickListener { showAddBookmarkDialog() }
+            }
+            val plusCircle = TextView(this).apply {
+                text = "+"
+                textSize = 24f
+                setTextColor(Color.parseColor("#10B981"))
+                gravity = Gravity.CENTER
+                background = android.graphics.drawable.GradientDrawable().apply {
                     shape = android.graphics.drawable.GradientDrawable.OVAL
-                    setColor(Color.parseColor("#18181B"))
-                    setStroke((1 * dp).toInt(), Color.parseColor("#27272A"))
+                    setColor(Color.parseColor("#1410B981"))
+                    setStroke((1 * dp).toInt(), Color.parseColor("#4410B981"))
                 }
                 layoutParams = LinearLayout.LayoutParams((48 * dp).toInt(), (48 * dp).toInt())
             }
-            val lbl = TextView(this).apply {
-                text = display
+            val plusLbl = TextView(this).apply {
+                text = "Add"
                 textSize = 11f
-                maxLines = 1
-                ellipsize = android.text.TextUtils.TruncateAt.END
                 setTextColor(Color.parseColor("#A1A1AA"))
                 gravity = Gravity.CENTER
                 layoutParams = LinearLayout.LayoutParams((64 * dp).toInt(), ViewGroup.LayoutParams.WRAP_CONTENT).apply {
                     topMargin = (6 * dp).toInt()
                 }
             }
-            item.addView(circle)
-            item.addView(lbl)
-            row.addView(item)
+            addItem.addView(plusCircle)
+            addItem.addView(plusLbl)
+            row.addView(addItem)
         }
+        renderBookmarksRow()
         hScroll.addView(row)
         root.addView(hScroll)
 
@@ -4581,7 +4896,7 @@ class BrowserActivity : AppCompatActivity() {
                 if (!document.getElementById(styleId) && document.head) {
                   var st = document.createElement('style');
                   st.id = styleId;
-                  st.textContent = '*, *::before, *::after { -webkit-tap-highlight-color: transparent !important; } yt-touch-feedback-shape, .yt-spec-touch-feedback-shape, .yt-spec-touch-feedback-shape__fill, .yt-spec-touch-feedback-shape__stroke, tp-yt-paper-ripple, paper-ripple, yt-interaction, .yt-interaction, [class*="touch-feedback"] { display: none !important; opacity: 0 !important; visibility: hidden !important; background: transparent !important; } ytm-video-with-context-renderer:active, ytm-rich-item-renderer:active, ytm-compact-video-renderer:active, ytm-media-item:active { background: transparent !important; box-shadow: none !important; } [data-testid="upgrade-button"], [data-testid="install-app-link"], [data-testid="ad-slot-container"], [data-testid="hpto-parent-container"], [data-testid="context-item-info-ad"], a[href*="spotify.com/download"], a[href="/download"], ytmusic-mealbar-promo-renderer, ytmusic-chip-cloud-renderer, ytmusic-feed-filter-chip-bar-renderer, ytmusic-av-toggle .video-button, ytmusic-av-toggle [aria-label="Video" i], ytmusic-av-toggle .av-toggle-button:nth-child(2), .ytp-ad-module, .ytp-ad-overlay-container, ytd-ad-slot-renderer, ytm-ad-slot-renderer, ad-slot-renderer, ytm-in-feed-ad-layout-renderer, ytd-in-feed-ad-layout-renderer, ytm-promoted-video-renderer, ytd-promoted-video-renderer, ytm-promoted-sparkles-web-renderer, ytd-promoted-sparkles-web-renderer, ytm-promoted-sparkles-text-search-renderer, ytm-compact-promoted-item-renderer, ytm-statement-banner-renderer, ytm-brand-video-shelf-renderer, ytm-brand-video-singleton-renderer, ytm-search-pyv-renderer, ytm-reel-shelf-renderer, ytm-reel-item-renderer, ytm-rich-grid-slim-media, ytm-shorts-lockup-view-model, ytm-shorts-lockup-view-model-v2, shorts-lockup-view-model, shorts-lockup-view-model-v2, ytd-reel-shelf-renderer, ytd-rich-shelf-renderer[is-shorts], ytd-mini-guide-entry-renderer[aria-label="Shorts"], ytm-open-app-button-renderer, .open-app-button, ytm-mobile-topbar-renderer yt-button-view-model, ytm-mobile-topbar-renderer .yt-spec-button-view-model, ytm-mobile-topbar-renderer a[href*="app.goo.gl"], ytm-mobile-topbar-renderer a[href*="intent:"], ytmusic-nav-bar a[href*="app.goo.gl"], ytmusic-nav-bar a[href*="intent:"], ytmusic-nav-bar .open-app-button, [aria-label*="Open App" i], [aria-label*="Get App" i], [aria-label*="Open in app" i], ytm-upsell-dialog-renderer, ytmusic-upsell-dialog-renderer, .ytp-speedmaster-overlay, ytm-speedmaster-edu, [class*="speedmaster"], ytmusic-nav-bar a.ytmusic-logo, ytmusic-nav-bar ytmusic-logo, ytmusic-nav-bar .left-content a[href="/"], ytm-home-logo, a#home-icon, ytm-mobile-topbar-renderer ytm-home-logo, ytm-mobile-topbar-renderer a[href="/"], ytm-topbar-logo-renderer, ytd-topbar-logo-renderer, #SIvCob, .uU7dJb, .o3j99.c93Gbe, ins.adsbygoogle, [id*="google_ads"], [id*="ad-banner"], [id*="ad_banner"], [class*="ad-banner"], [class*="ad_banner"], [class*="adsbox"], [data-ad-slot], [data-ad-client], iframe[src*="ads"], iframe[src*="doubleclick"], a[href*="1xbet" i], a[href*="1xgames" i], a[href*="betway" i], a[href*="melbet" i], a[href*="parimatch" i], img[src*="1xbet" i], img[alt*="1xbet" i], div[style*="z-index: 2147483647"], div[style*="z-index:2147483647"] { display: none !important; } @supports selector(:has(*)) { ytd-guide-entry-renderer:has(a[title="Shorts"]), grid-shelf-view-model:has(a[href*="/shorts/"]), ytm-shelf-renderer:has(a[href*="/shorts/"]), ytm-horizontal-card-list-renderer:has(a[href*="/shorts/"]), ytm-rich-section-renderer:has(ytm-reel-shelf-renderer), ytm-rich-section-renderer:has(ytm-shorts-lockup-view-model), ytm-rich-section-renderer:has(ytm-shorts-lockup-view-model-v2), ytm-rich-section-renderer:has(shorts-lockup-view-model), ytm-rich-section-renderer:has(a[href*="/shorts/"]), ytm-video-with-context-renderer:has(a[href*="/shorts/"]), ytm-compact-video-renderer:has(a[href*="/shorts/"]), ytm-rich-item-renderer:has(a[href*="/shorts/"]), ytm-video-with-context-renderer:has([overlay-style="SHORTS"]), ytm-compact-video-renderer:has([overlay-style="SHORTS"]), ytm-pivot-bar-item-renderer:has(.pivot-shorts), ytm-pivot-bar-item-renderer:has([aria-label*="Shorts" i]) { display: none !important; } } ytmusic-nav-bar { background: #09090B !important; background-color: #09090B !important; height: 46px !important; min-height: 46px !important; padding-top: 0 !important; } ytm-mobile-topbar-renderer { height: 48px !important; min-height: 48px !important; padding-top: 0 !important; } ytm-mobile-topbar-renderer .mobile-topbar-header-content { display: flex !important; align-items: center !important; height: 48px !important; } html[dark] ytm-mobile-topbar-renderer { background: #09090B !important; background-color: #09090B !important; } html.melox-yt-watch ytm-mobile-topbar-renderer, html.melox-yt-watch #header-bar, html.melox-yt-watch header.mobile-topbar-header, html.melox-yt-watch ytm-header-bar { display: none !important; } html.melox-yt-watch body, html.melox-yt-watch ytm-app, html.melox-yt-watch ytm-app.sticky-player, html.melox-yt-watch #app, html.melox-yt-watch .page-container, html.melox-yt-watch ytm-watch, html.melox-yt-watch .watch-below-the-player, html.melox-yt-watch ytm-single-column-watch-next-results-renderer, html.melox-yt-watch ytm-slim-video-metadata-section-renderer { padding-top: 0px !important; } html.melox-yt-watch #player-container-id, html.melox-yt-watch .player-container.sticky-player { top: 0px !important; margin-top: 0px !important; z-index: 30 !important; } html.melox-yt-watch ytm-related-chip-cloud-renderer, html.melox-yt-watch ytm-watch ytm-feed-filter-chip-bar-renderer { position: static !important; top: auto !important; } ytmusic-app-layout > #nav-bar-background { background: #09090B !important; } ytmusic-app, ytmusic-app-layout { pointer-events: auto !important; }';
+                  st.textContent = '*, *::before, *::after { -webkit-tap-highlight-color: transparent !important; } yt-touch-feedback-shape, .yt-spec-touch-feedback-shape, .yt-spec-touch-feedback-shape__fill, .yt-spec-touch-feedback-shape__stroke, tp-yt-paper-ripple, paper-ripple, yt-interaction, .yt-interaction, [class*="touch-feedback"] { display: none !important; opacity: 0 !important; visibility: hidden !important; background: transparent !important; } ytm-video-with-context-renderer:active, ytm-rich-item-renderer:active, ytm-compact-video-renderer:active, ytm-media-item:active { background: transparent !important; box-shadow: none !important; } [data-testid="upgrade-button"], [data-testid="install-app-link"], [data-testid="ad-slot-container"], [data-testid="hpto-parent-container"], [data-testid="context-item-info-ad"], a[href*="spotify.com/download"], a[href="/download"], ytmusic-mealbar-promo-renderer, ytmusic-chip-cloud-renderer, ytmusic-feed-filter-chip-bar-renderer, ytmusic-av-toggle .video-button, ytmusic-av-toggle [aria-label="Video" i], ytmusic-av-toggle .av-toggle-button:nth-child(2), .ytp-ad-module, .ytp-ad-overlay-container, ytd-ad-slot-renderer, ytm-ad-slot-renderer, ad-slot-renderer, ytm-in-feed-ad-layout-renderer, ytd-in-feed-ad-layout-renderer, ytm-promoted-video-renderer, ytd-promoted-video-renderer, ytm-promoted-sparkles-web-renderer, ytd-promoted-sparkles-web-renderer, ytm-promoted-sparkles-text-search-renderer, ytm-compact-promoted-item-renderer, ytm-statement-banner-renderer, ytm-brand-video-shelf-renderer, ytm-brand-video-singleton-renderer, ytm-search-pyv-renderer, ytm-reel-shelf-renderer, ytm-reel-item-renderer, ytm-rich-grid-slim-media, ytm-shorts-lockup-view-model, ytm-shorts-lockup-view-model-v2, shorts-lockup-view-model, shorts-lockup-view-model-v2, ytd-reel-shelf-renderer, ytd-rich-shelf-renderer[is-shorts], ytd-mini-guide-entry-renderer[aria-label="Shorts"], ytm-open-app-button-renderer, .open-app-button, ytm-mobile-topbar-renderer yt-button-view-model, ytm-mobile-topbar-renderer .yt-spec-button-view-model, ytm-mobile-topbar-renderer a[href*="app.goo.gl"], ytm-mobile-topbar-renderer a[href*="intent:"], ytmusic-nav-bar a[href*="app.goo.gl"], ytmusic-nav-bar a[href*="intent:"], ytmusic-nav-bar .open-app-button, [aria-label*="Open App" i], [aria-label*="Get App" i], [aria-label*="Open in app" i], ytm-upsell-dialog-renderer, ytmusic-upsell-dialog-renderer, .ytp-speedmaster-overlay, ytm-speedmaster-edu, [class*="speedmaster"], ytmusic-nav-bar a.ytmusic-logo, ytmusic-nav-bar ytmusic-logo, ytmusic-nav-bar .left-content a[href="/"], ytm-home-logo, a#home-icon, ytm-mobile-topbar-renderer ytm-home-logo, ytm-mobile-topbar-renderer a[href="/"], ytm-topbar-logo-renderer, ytd-topbar-logo-renderer, #SIvCob, .uU7dJb, .o3j99.c93Gbe, ins.adsbygoogle, [id*="google_ads"], [id^="div-gpt-ad"], [id^="taboola-"], [id^="outbrain_widget_"], [id*="ad-banner"], [id*="ad_banner"], [class*="ad-banner"], [class*="ad_banner"], [class*="popup-ad"], [class*="popunder"], [class*="interstitial"], [class*="overlay-ad"], [class*="sticky-ad"], [class*="floating-ad"], [class*="adsbox"], [data-ad-slot], [data-ad-client], [data-ad], iframe[src*="ads"], iframe[src*="doubleclick"], iframe[id*="google_ads"], iframe[name*="google_ads"], a[href*="1xbet" i], a[href*="1xgames" i], a[href*="betway" i], a[href*="melbet" i], a[href*="parimatch" i], img[src*="1xbet" i], img[alt*="1xbet" i], div[style*="z-index: 2147483647"], div[style*="z-index:2147483647"] { display: none !important; } @supports selector(:has(*)) { ytd-guide-entry-renderer:has(a[title="Shorts"]), grid-shelf-view-model:has(a[href*="/shorts/"]), ytm-shelf-renderer:has(a[href*="/shorts/"]), ytm-horizontal-card-list-renderer:has(a[href*="/shorts/"]), ytm-rich-section-renderer:has(ytm-reel-shelf-renderer), ytm-rich-section-renderer:has(ytm-shorts-lockup-view-model), ytm-rich-section-renderer:has(ytm-shorts-lockup-view-model-v2), ytm-rich-section-renderer:has(shorts-lockup-view-model), ytm-rich-section-renderer:has(a[href*="/shorts/"]), ytm-video-with-context-renderer:has(a[href*="/shorts/"]), ytm-compact-video-renderer:has(a[href*="/shorts/"]), ytm-rich-item-renderer:has(a[href*="/shorts/"]), ytm-video-with-context-renderer:has([overlay-style="SHORTS"]), ytm-compact-video-renderer:has([overlay-style="SHORTS"]), ytm-pivot-bar-item-renderer:has(.pivot-shorts), ytm-pivot-bar-item-renderer:has([aria-label*="Shorts" i]) { display: none !important; } } ytmusic-nav-bar { background: #09090B !important; background-color: #09090B !important; height: 46px !important; min-height: 46px !important; padding-top: 0 !important; } ytm-mobile-topbar-renderer { height: 48px !important; min-height: 48px !important; padding-top: 0 !important; } ytm-mobile-topbar-renderer .mobile-topbar-header-content { display: flex !important; align-items: center !important; height: 48px !important; } html[dark] ytm-mobile-topbar-renderer { background: #09090B !important; background-color: #09090B !important; } html.melox-yt-watch ytm-mobile-topbar-renderer, html.melox-yt-watch #header-bar, html.melox-yt-watch header.mobile-topbar-header, html.melox-yt-watch ytm-header-bar { display: none !important; } html.melox-yt-watch body, html.melox-yt-watch ytm-app, html.melox-yt-watch ytm-app.sticky-player, html.melox-yt-watch #app, html.melox-yt-watch .page-container, html.melox-yt-watch ytm-watch, html.melox-yt-watch .watch-below-the-player, html.melox-yt-watch ytm-single-column-watch-next-results-renderer, html.melox-yt-watch ytm-slim-video-metadata-section-renderer { padding-top: 0px !important; } html.melox-yt-watch #player-container-id, html.melox-yt-watch .player-container.sticky-player { top: 0px !important; margin-top: 0px !important; z-index: 30 !important; } html.melox-yt-watch ytm-related-chip-cloud-renderer, html.melox-yt-watch ytm-watch ytm-feed-filter-chip-bar-renderer { position: static !important; top: auto !important; } ytmusic-app-layout > #nav-bar-background { background: #09090B !important; } ytmusic-app, ytmusic-app-layout { pointer-events: auto !important; }';
                   document.head.appendChild(st);
                 }
                 function hideYouTubeShorts() {

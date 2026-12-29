@@ -150,7 +150,32 @@ object ShieldsBlocker {
         "livejasmin.com",
         "camsoda.com",
         "nutaku.net",
-        "bet365.com"
+        "bet365.com",
+        "onclickmax.com",
+        "onclickperformance.com",
+        "onclickpredictiv.com",
+        "puhtml.com",
+        "pushsdk.com",
+        "popunder.net",
+        "adtng.com",
+        "a-mo.net",
+        "adkernel.com",
+        "exoclick.net",
+        "tsyndicate.net",
+        "wpadmngr.com",
+        "wpncdn.com",
+        "alexametrics.com",
+        "histats.com",
+        "rtbhouse.com",
+        "mgid.net",
+        "adnxs.net",
+        "yandexadexchange.net",
+        "myadcash.com",
+        "juicyads.net",
+        "trafficholder.com",
+        "s0.2mdn.net",
+        "tpc.googlesyndication.com",
+        "fundingchoicesmessages.google.com"
     )
 
     private val blockedHostKeywords = listOf(
@@ -209,13 +234,29 @@ object ShieldsBlocker {
         "crickex",
         "popunder",
         "adnetwork",
-        "adtrack"
+        "adtrack",
+        "adclick",
+        "poptrck",
+        "trackad",
+        "adform",
+        "outbrain",
+        "taboola",
+        "revcontent",
+        "mgid",
+        "exoclick",
+        "trafficjunky",
+        "juicyads",
+        "adcash",
+        "onclickmax",
+        "onclickalgo",
+        "onclickperf"
     )
 
     private val spamAdTlds = listOf(
         ".cfd", ".icu", ".rest", ".sbs", ".monster", ".quest",
         ".buzz", ".click", ".bet", ".casino", ".win", ".loan",
-        ".xxx", ".porn", ".cam"
+        ".xxx", ".porn", ".cam", ".boats", ".hair", ".skin",
+        ".makeup", ".mom", ".autos", ".homes"
     )
 
     private val thirdPartyAdPathKeywords = listOf(
@@ -261,7 +302,19 @@ object ShieldsBlocker {
         "zoneid=",
         "zone_id=",
         "bannerid=",
-        "adzone="
+        "adzone=",
+        "/adclick",
+        "/click.php",
+        "/go.php",
+        "/popads",
+        "/pop-under",
+        "/ad_pop",
+        "/push-sdk",
+        "/invoke.js",
+        "/show_ads",
+        "/pagead2",
+        "smartlink",
+        "directlink"
     )
 
     private val trackingParams = setOf(
