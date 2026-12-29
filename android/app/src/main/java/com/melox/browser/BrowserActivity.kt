@@ -190,6 +190,34 @@ class BrowserActivity : AppCompatActivity() {
                 showBraveSearchOverlay()
             }
         }
+
+        @JavascriptInterface
+        fun addFavorite() {
+            runOnUiThread {
+                showAddFavoriteDialog {
+                    if (activeTab.url == "https://melox.local/" || activeTab.url.isBlank()) {
+                        openNewTabStartPage(activeTab.isPrivate)
+                    }
+                }
+            }
+        }
+
+        @JavascriptInterface
+        fun removeFavorite(url: String, title: String) {
+            runOnUiThread {
+                AlertDialog.Builder(this@BrowserActivity)
+                    .setTitle("Remove Favorite")
+                    .setMessage("Remove \"$title\"?")
+                    .setPositiveButton("Remove") { _, _ ->
+                        removeBookmarkByUrl(url)
+                        if (activeTab.url == "https://melox.local/" || activeTab.url.isBlank()) {
+                            openNewTabStartPage(activeTab.isPrivate)
+                        }
+                    }
+                    .setNegativeButton("Cancel", null)
+                    .show()
+            }
+        }
     }
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -555,14 +583,10 @@ class BrowserActivity : AppCompatActivity() {
             }
         }
 
+        urlBar.isFocusable = false
+        urlBar.isFocusableInTouchMode = false
         urlBar.setOnClickListener {
             showBraveSearchOverlay()
-        }
-        urlBar.setOnFocusChangeListener { _, hasFocus ->
-            if (hasFocus) {
-                urlBar.clearFocus()
-                showBraveSearchOverlay()
-            }
         }
         urlBar.setOnEditorActionListener { _, actionId, event ->
             val isEnter = actionId == EditorInfo.IME_ACTION_GO ||
@@ -1952,7 +1976,15 @@ class BrowserActivity : AppCompatActivity() {
                 val isCrossDomain = !pageHost.isNullOrBlank() && !targetHost.isNullOrBlank() &&
                     !targetHost.equals(pageHost, ignoreCase = true) &&
                     !targetHost.endsWith(".$pageHost", ignoreCase = true)
-                if (ShieldsBlocker.shouldBlock(request?.url, pageHost, isMainFrame = !isCrossDomain)) {
+                val isRedirect = request?.isRedirect ?: false
+                val reqUri = request?.url
+                if (ShieldsBlocker.shouldBlock(reqUri, pageHost, isMainFrame = !isCrossDomain) ||
+                    (isCrossDomain && ShieldsBlocker.isAdRedirect(reqUri, pageHost, isRedirect))
+                ) {
+                    val unwrapped = ShieldsBlocker.unwrapRedirectUrl(reqUri)
+                    if (!unwrapped.isNullOrBlank() && unwrapped != raw) {
+                        view?.loadUrl(unwrapped)
+                    }
                     return true
                 }
                 if (tab.isPrivate && isLoginUrl(raw)) {
@@ -4043,7 +4075,7 @@ class BrowserActivity : AppCompatActivity() {
               ${if (sub.isNotEmpty()) "<div class=\"sub\">$sub</div>" else "<div style=\"height:12px\"></div>"}
               <form onsubmit="go(event)">
                 <div class="box">
-                  <input id="q" type="text" placeholder="Search Google or enter URL..." onfocus="if(window.MeloxMedia&&window.MeloxMedia.openSearchOverlay){this.blur();window.MeloxMedia.openSearchOverlay();}" onclick="if(window.MeloxMedia&&window.MeloxMedia.openSearchOverlay){this.blur();window.MeloxMedia.openSearchOverlay();}" />
+                  <input id="q" type="text" placeholder="Search Google or enter URL..." readonly onclick="if(window.MeloxMedia&&window.MeloxMedia.openSearchOverlay){window.MeloxMedia.openSearchOverlay();}" />
                   <button type="submit">Go</button>
                 </div>
               </form>
@@ -4103,35 +4135,190 @@ class BrowserActivity : AppCompatActivity() {
         prefs.edit().putString("items", out.toString()).apply()
     }
 
-    private fun buildSearchBubblesHtml(): String {
-        val prefs = getSharedPreferences("melox_searches", MODE_PRIVATE)
+    private fun removeBookmarkByUrl(targetUrl: String) {
+        val prefs = getSharedPreferences("melox_bookmarks", MODE_PRIVATE)
         val raw = prefs.getString("items", "[]") ?: "[]"
         val arr = try { JSONArray(raw) } catch (_: Exception) { JSONArray() }
-        if (arr.length() == 0) return ""
-        val sb = StringBuilder("<div class=\"chips-wrap\">")
-        val count = minOf(arr.length(), 12)
+        val updated = JSONArray()
+        for (i in 0 until arr.length()) {
+            val obj = arr.optJSONObject(i) ?: continue
+            if (obj.optString("url") != targetUrl) updated.put(obj)
+        }
+        prefs.edit().putString("items", updated.toString()).apply()
+    }
+
+    private fun showAddFavoriteDialog(onSaved: () -> Unit) {
+        val dp = resources.displayMetrics.density
+        val addDlg = android.app.Dialog(this).apply {
+            requestWindowFeature(android.view.Window.FEATURE_NO_TITLE)
+            window?.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(Color.TRANSPARENT))
+        }
+        val card = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = android.graphics.drawable.GradientDrawable().apply {
+                cornerRadius = 20 * dp
+                setColor(Color.parseColor("#13131A"))
+                setStroke((1 * dp).toInt(), Color.parseColor("#27272A"))
+            }
+            setPadding((20 * dp).toInt(), (20 * dp).toInt(), (20 * dp).toInt(), (18 * dp).toInt())
+        }
+        card.addView(TextView(this).apply {
+            text = "Add Favorite"
+            setTextColor(Color.WHITE)
+            textSize = 18f
+            setTypeface(typeface, android.graphics.Typeface.BOLD)
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = (14 * dp).toInt() }
+        })
+        fun themedInput(hintText: String): EditText {
+            return EditText(this).apply {
+                hint = hintText
+                setHintTextColor(Color.parseColor("#71717A"))
+                setTextColor(Color.WHITE)
+                textSize = 14f
+                isSingleLine = true
+                background = android.graphics.drawable.GradientDrawable().apply {
+                    cornerRadius = 12 * dp
+                    setColor(Color.parseColor("#18181B"))
+                    setStroke((1 * dp).toInt(), Color.parseColor("#27272A"))
+                }
+                setPadding((14 * dp).toInt(), (11 * dp).toInt(), (14 * dp).toInt(), (11 * dp).toInt())
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply { bottomMargin = (10 * dp).toInt() }
+            }
+        }
+        val nameInput = themedInput("Name (e.g. Google)")
+        val urlInput = themedInput("URL (e.g. google.com)").apply {
+            inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_URI
+        }
+        card.addView(nameInput)
+        card.addView(urlInput)
+
+        val btnRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = (8 * dp).toInt() }
+        }
+        val cancelBtn = TextView(this).apply {
+            text = "Cancel"
+            setTextColor(Color.parseColor("#D4D4D8"))
+            textSize = 14f
+            gravity = Gravity.CENTER
+            setTypeface(typeface, android.graphics.Typeface.BOLD)
+            background = android.graphics.drawable.GradientDrawable().apply {
+                cornerRadius = 12 * dp
+                setColor(Color.parseColor("#1F1F26"))
+                setStroke((1 * dp).toInt(), Color.parseColor("#2E2E38"))
+            }
+            setPadding(0, (11 * dp).toInt(), 0, (11 * dp).toInt())
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                marginEnd = (6 * dp).toInt()
+            }
+            setOnClickListener { addDlg.dismiss() }
+        }
+        val saveBtn = TextView(this).apply {
+            text = "Save"
+            setTextColor(Color.parseColor("#04150E"))
+            textSize = 14f
+            gravity = Gravity.CENTER
+            setTypeface(typeface, android.graphics.Typeface.BOLD)
+            background = android.graphics.drawable.GradientDrawable().apply {
+                cornerRadius = 12 * dp
+                setColor(Color.parseColor("#10B981"))
+            }
+            setPadding(0, (11 * dp).toInt(), 0, (11 * dp).toInt())
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                marginStart = (6 * dp).toInt()
+            }
+            setOnClickListener {
+                val rawUrl = urlInput.text.toString().trim()
+                if (rawUrl.isEmpty()) {
+                    Toast.makeText(this@BrowserActivity, "Enter a URL", Toast.LENGTH_SHORT).show()
+                    return@setOnClickListener
+                }
+                val fullUrl = if (rawUrl.startsWith("http://") || rawUrl.startsWith("https://")) {
+                    rawUrl
+                } else {
+                    "https://$rawUrl"
+                }
+                val name = nameInput.text.toString().trim().ifEmpty {
+                    rawUrl.removePrefix("https://").removePrefix("http://").removePrefix("www.")
+                }
+                recordJsonEntry("melox_bookmarks", name, fullUrl, 50)
+                addDlg.dismiss()
+                onSaved()
+            }
+        }
+        btnRow.addView(cancelBtn)
+        btnRow.addView(saveBtn)
+        card.addView(btnRow)
+
+        val wrap = FrameLayout(this).apply {
+            setPadding((24 * dp).toInt(), 0, (24 * dp).toInt(), 0)
+            addView(card, FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ))
+        }
+        addDlg.setContentView(wrap)
+        addDlg.window?.setLayout(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.WRAP_CONTENT
+        )
+        addDlg.show()
+    }
+
+    private fun buildSearchBubblesHtml(): String {
+        val prefs = getSharedPreferences("melox_bookmarks", MODE_PRIVATE)
+        val raw = prefs.getString("items", "[]") ?: "[]"
+        val arr = try { JSONArray(raw) } catch (_: Exception) { JSONArray() }
+        val sb = StringBuilder("<div class=\"chips-wrap\" style=\"justify-content:center;align-items:flex-start;\">")
+        val count = minOf(arr.length(), 16)
         for (i in 0 until count) {
             val obj = arr.optJSONObject(i) ?: continue
-            val q = obj.optString("q", "").trim()
-            if (q.isEmpty()) continue
-            val display = q.removePrefix("https://").removePrefix("http://").removePrefix("www.")
-            val letter = display.firstOrNull()?.uppercaseChar()?.toString() ?: "S"
-            val safeJs = q.replace("\\", "\\\\").replace("'", "\\'").replace("\"", "&quot;")
-            val safeHtml = display.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
-            val delay = String.format(java.util.Locale.US, "%.2fs", (i % 5) * 0.25)
-            sb.append("<div class=\"chip-item\" style=\"animation-delay:$delay\" onclick=\"goQuery('$safeJs')\">")
+            val bUrl = obj.optString("url", "").trim()
+            if (bUrl.isEmpty()) continue
+            val bTitle = obj.optString("title", "").trim().ifEmpty {
+                bUrl.removePrefix("https://").removePrefix("http://").removePrefix("www.")
+            }
+            val letter = bTitle.firstOrNull()?.uppercaseChar()?.toString() ?: "★"
+            val safeJsUrl = bUrl.replace("\\", "\\\\").replace("'", "\\'").replace("\"", "&quot;")
+            val safeJsTitle = bTitle.replace("\\", "\\\\").replace("'", "\\'").replace("\"", "&quot;")
+            val safeHtml = bTitle.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+            sb.append("<div class=\"chip-item\" style=\"position:relative;animation:none;\" onclick=\"goQuery('$safeJsUrl')\">")
             sb.append("<div class=\"chip-circle\">$letter</div>")
+            sb.append("<span onclick=\"event.stopPropagation();if(window.MeloxMedia&&window.MeloxMedia.removeFavorite)window.MeloxMedia.removeFavorite('$safeJsUrl','$safeJsTitle');\" style=\"position:absolute;top:-4px;right:0;width:18px;height:18px;border-radius:50%;background:#27272a;border:1px solid #3f3f46;color:#e4e4e7;font-size:11px;line-height:16px;text-align:center;font-weight:700;\">×</span>")
             sb.append("<div class=\"chip-label\">$safeHtml</div>")
             sb.append("</div>")
         }
+        sb.append("<div class=\"chip-item\" style=\"animation:none;\" onclick=\"if(window.MeloxMedia&&window.MeloxMedia.addFavorite)window.MeloxMedia.addFavorite();\">")
+        sb.append("<div class=\"chip-circle\" style=\"border:1px solid rgba(16,185,129,0.45);background:rgba(16,185,129,0.1);color:#10b981;font-size:24px;\">+</div>")
+        sb.append("<div class=\"chip-label\">Add</div>")
+        sb.append("</div>")
         sb.append("</div>")
         return sb.toString()
     }
 
+    private var searchOverlayOpen: Boolean = false
+    private var searchOverlayCooldownUntil: Long = 0L
+
     private fun showBraveSearchOverlay() {
         if (tabs.isEmpty()) return
+        val now = System.currentTimeMillis()
+        if (searchOverlayOpen || now < searchOverlayCooldownUntil) return
+        searchOverlayOpen = true
         val dp = resources.displayMetrics.density
         val dialog = android.app.Dialog(this, android.R.style.Theme_DeviceDefault_NoActionBar)
+        dialog.setOnDismissListener {
+            searchOverlayOpen = false
+            searchOverlayCooldownUntil = System.currentTimeMillis() + 500L
+        }
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(Color.parseColor("#09090B"))
@@ -4218,6 +4405,7 @@ class BrowserActivity : AppCompatActivity() {
             if (q.isEmpty()) return
             val imm = getSystemService(INPUT_METHOD_SERVICE) as InputMethodManager
             imm.hideSoftInputFromWindow(input.windowToken, 0)
+            searchOverlayCooldownUntil = System.currentTimeMillis() + 700L
             dialog.dismiss()
             if (tabs.isNotEmpty()) {
                 val curIdx = activeTabIndex.coerceIn(0, tabs.lastIndex)
@@ -4810,7 +4998,20 @@ class BrowserActivity : AppCompatActivity() {
                 if (window.Notification && Notification.requestPermission) {
                   try { Notification.requestPermission = function() { return Promise.resolve('denied'); }; } catch (_) {}
                 }
-                if (location.hostname.indexOf('youtube.com') === -1 && location.hostname.indexOf('google.') === -1 && location.hostname.indexOf('spotify.com') === -1) {
+                function isMeloxTrustedUrl(u) {
+                  return /google\.|youtube\.|youtu\.be|spotify\.|scdn\.co|melox\.local|github\.com|hubcloud|gdflix|filepress|drive\.google|mega\.nz|mediafire\.com|gofile\.io|pixeldrain\.com|telegram\.|t\.me/i.test(u || '');
+                }
+                function isMeloxBlockedAdUrl(u) {
+                  if (!u) return false;
+                  var lu = String(u).toLowerCase();
+                  if (lu.indexOf('blob:') === 0 || lu.indexOf('data:') === 0 || lu.indexOf('javascript:') === 0 || lu.indexOf('#') === 0) return false;
+                  if (isMeloxTrustedUrl(lu)) return false;
+                  if (/1xbet|1xgames|betway|melbet|parimatch|fairplay|lotus365|reddyanna|teenpatti|rummy|popads|propeller|adsterra|monetag|clickadu|galaksion|admaven|popcash|popunder|exoclick|trafficjunky|juicyads|adcash|onclickmax|onclickalgo|onclickperf|rollerads|evadav|richads|hilltopads|mostbet|4rabet|1win|linebet|stripchat|chaturbate|bongacams|afu\.php|apu\.php|smartlink|directlink|\/adclick|\/pop-under|\/invoke\.js/i.test(lu)) {
+                    return true;
+                  }
+                  return false;
+                }
+                if (location.hostname.indexOf('youtube.com') === -1 && location.hostname.indexOf('google.') === -1 && location.hostname.indexOf('spotify.com') === -1 && location.hostname.indexOf('melox.local') === -1) {
                   if (!EventTarget.prototype.__meloxAddEvtGuarded) {
                     EventTarget.prototype.__meloxAddEvtGuarded = true;
                     var origAddEvt = EventTarget.prototype.addEventListener;
@@ -4820,7 +5021,7 @@ class BrowserActivity : AppCompatActivity() {
                           typeof listener === 'function') {
                         var src = '';
                         try { src = Function.prototype.toString.call(listener); } catch (_) {}
-                        if (/window\.open|popunder|_blank|atob\(|fromCharCode|1xbet|adsterra|propeller|monetag|afu\.php|apu\.php/i.test(src)) {
+                        if (/1xbet|adsterra|propeller|monetag|popads|popunder|afu\.php|apu\.php|smartlink|directlink/i.test(src)) {
                           return;
                         }
                       }
@@ -4831,18 +5032,130 @@ class BrowserActivity : AppCompatActivity() {
                     HTMLAnchorElement.prototype.__meloxClickGuarded = true;
                     var origAnchorClick = HTMLAnchorElement.prototype.click;
                     HTMLAnchorElement.prototype.click = function() {
-                      var href = (this.getAttribute('href') || '').toLowerCase();
+                      var href = this.getAttribute('href') || this.href || '';
                       if (!this.hasAttribute('download') && href.indexOf('blob:') !== 0 && href.indexOf('data:') !== 0) {
-                        if (!this.isConnected || this.style.display === 'none' || this.style.opacity === '0') {
-                          return;
-                        }
-                        if (/1xbet|betway|melbet|popads|propeller|adsterra|monetag|clickadu|galaksion|afu\.php|apu\.php/i.test(href)) {
+                        if (isMeloxBlockedAdUrl(href)) {
                           return;
                         }
                       }
                       return origAnchorClick.apply(this, arguments);
                     };
                   }
+                  if (!window.__meloxClickHijackGuarded) {
+                    window.__meloxClickHijackGuarded = true;
+                    window.__meloxPassThroughDepth = 0;
+                    function meloxPeelAndClick(ev, firstEl) {
+                      if (window.__meloxPassThroughDepth > 0) return false;
+                      window.__meloxPassThroughDepth = 1;
+                      try {
+                        var x = ev.clientX, y = ev.clientY;
+                        var cur = firstEl;
+                        var peeled = 0;
+                        while (cur && peeled < 4) {
+                          if (cur.nodeType !== 1) break;
+                          var curA = cur.closest ? cur.closest('a[href]') : null;
+                          if (curA) {
+                            var ah = curA.getAttribute('href') || curA.href || '';
+                            if (!isMeloxBlockedAdUrl(ah)) {
+                              if (peeled > 0) {
+                                var realUrl = curA.href || ah;
+                                if (realUrl && realUrl.indexOf('javascript:') !== 0) {
+                                  window.location.href = realUrl;
+                                  return true;
+                                }
+                                try { curA.click(); } catch (_) {}
+                                return true;
+                              }
+                              return false;
+                            }
+                            curA.style.setProperty('display', 'none', 'important');
+                            curA.style.setProperty('pointer-events', 'none', 'important');
+                            peeled++;
+                            cur = (x || y) ? document.elementFromPoint(x, y) : null;
+                            continue;
+                          }
+                          if (cur.tagName === 'DIV' || cur.tagName === 'SPAN') {
+                            if (cur.closest && cur.closest('video, #player, .player, [class*="player"], [id*="player"], button, form')) {
+                              if (peeled > 0) {
+                                try { cur.click(); } catch (_) {}
+                                return true;
+                              }
+                              return false;
+                            }
+                            var cs = window.getComputedStyle(cur);
+                            var zi = cs ? (parseInt(cs.zIndex, 10) || 0) : 0;
+                            var r = cur.getBoundingClientRect();
+                            var bg = (cs && cs.backgroundColor) || '';
+                            var isTrans = cs && (cs.opacity === '0' || bg === 'transparent' || bg === 'rgba(0, 0, 0, 0)');
+                            var hasText = (cur.textContent || '').trim().length > 0;
+                            var hasCtrl = !!(cur.querySelector && cur.querySelector('video, iframe, img, input, button, select, textarea, a'));
+                            if (cs && cs.position === 'fixed' && zi >= 999 && isTrans && !hasText && !hasCtrl && r.width >= window.innerWidth * 0.8 && r.height >= window.innerHeight * 0.8) {
+                              cur.style.setProperty('display', 'none', 'important');
+                              cur.style.setProperty('pointer-events', 'none', 'important');
+                              peeled++;
+                              cur = (x || y) ? document.elementFromPoint(x, y) : null;
+                              continue;
+                            }
+                          }
+                          if (peeled > 0) {
+                            try { cur.click(); } catch (_) {}
+                            return true;
+                          }
+                          return false;
+                        }
+                        return peeled > 0;
+                      } catch (_) {
+                        return false;
+                      } finally {
+                        window.__meloxPassThroughDepth = 0;
+                      }
+                    }
+                    document.addEventListener('click', function(ev) {
+                      if (!window.__meloxShieldsEnabled || !ev.isTrusted) return;
+                      var tgt = ev.target;
+                      if (!tgt) return;
+                      var a = tgt.closest ? tgt.closest('a[href]') : null;
+                      if (a) {
+                        var ah = a.getAttribute('href') || a.href || '';
+                        if (isMeloxBlockedAdUrl(ah)) {
+                          if (ev.cancelable) ev.preventDefault();
+                          ev.stopPropagation();
+                          ev.stopImmediatePropagation();
+                          meloxPeelAndClick(ev, a);
+                        }
+                        return;
+                      }
+                      if (tgt.nodeType === 1 && (tgt.tagName === 'DIV' || tgt.tagName === 'SPAN')) {
+                        if (meloxPeelAndClick(ev, tgt)) {
+                          if (ev.cancelable) ev.preventDefault();
+                          ev.stopPropagation();
+                          ev.stopImmediatePropagation();
+                        }
+                      }
+                    }, true);
+                  }
+                }
+                if (window.XMLHttpRequest && !XMLHttpRequest.prototype.__meloxXhrGuarded) {
+                  XMLHttpRequest.prototype.__meloxXhrGuarded = true;
+                  var origXhrOpen = XMLHttpRequest.prototype.open;
+                  XMLHttpRequest.prototype.open = function(method, url) {
+                    if (window.__meloxShieldsEnabled && url) {
+                      var su = String(url);
+                      var lu = su.toLowerCase();
+                      var isSpAd = /spotify\.com/i.test(lu) && (
+                        lu.indexOf('/ads/') !== -1 || lu.indexOf('/ad-logic/') !== -1 ||
+                        lu.indexOf('/adlogic/') !== -1 || lu.indexOf('/esperanto/spotify.ads') !== -1 ||
+                        lu.indexOf('/sponsored') !== -1 || lu.indexOf('/hpto') !== -1 ||
+                        lu.indexOf('adeventtracker.spotify.com') !== -1
+                      );
+                      if (isSpAd || isMeloxBlockedAdUrl(su)) {
+                        var args = Array.prototype.slice.call(arguments);
+                        args[1] = 'data:application/json,{}';
+                        return origXhrOpen.apply(this, args);
+                      }
+                    }
+                    return origXhrOpen.apply(this, arguments);
+                  };
                 }
                 function stripAdsFromJson(obj) {
                   if (!obj || typeof obj !== 'object') return obj;

@@ -253,15 +253,11 @@ object ShieldsBlocker {
     )
 
     private val spamAdTlds = listOf(
-        ".cfd", ".icu", ".rest", ".sbs", ".monster", ".quest",
-        ".buzz", ".click", ".bet", ".casino", ".win", ".loan",
-        ".xxx", ".porn", ".cam", ".boats", ".hair", ".skin",
-        ".makeup", ".mom", ".autos", ".homes"
+        ".bet", ".casino", ".loan"
     )
 
     private val thirdPartyAdPathKeywords = listOf(
-        "/pop", "/ad/", "/adx/", "prebid", "hb_bid",
-        "telemetry", "beacon", "sponsor", "banner"
+        "/popunder", "/adserver", "/adunit", "/adframe", "prebid", "hb_bid"
     )
 
     private val blockedPathKeywords = listOf(
@@ -413,6 +409,64 @@ object ShieldsBlocker {
         }
 
         return false
+    }
+
+    private val trustedRedirectHosts = listOf(
+        "google.", "youtube.", "youtu.be", "spotify.", "scdn.co", "spotifycdn.com",
+        "github.com", "hubcloud", "gdflix", "filepress", "drive.google",
+        "mega.nz", "mediafire.com", "gofile.io", "pixeldrain.com", "telegram.", "t.me"
+    )
+
+    private val adRedirectPatterns = listOf(
+        "/afu.php", "/apu.php", "/smartlink", "/directlink",
+        "popunder", "interstitial", "/adclick",
+        "popads", "propeller", "adsterra", "monetag", "clickadu", "galaksion",
+        "1xbet", "1xgames", "betway", "melbet", "parimatch", "fairplay", "lotus365"
+    )
+
+    fun isAdRedirect(uri: Uri?, pageHost: String? = null, isRedirect: Boolean = false): Boolean {
+        if (!enabled || uri == null) return false
+        val host = uri.host?.lowercase() ?: return false
+        if (trustedRedirectHosts.any { host.contains(it) }) return false
+        val full = uri.toString().lowercase()
+        if (isHostBlocked(host) || blockedHostKeywords.any { host.contains(it) }) {
+            blockedCount.incrementAndGet()
+            return true
+        }
+        if (adRedirectPatterns.any { full.contains(it) }) {
+            blockedCount.incrementAndGet()
+            return true
+        }
+        return false
+    }
+
+    private val redirectTargetParams = listOf(
+        "url", "u", "dest", "destination", "target", "redirect", "redirect_url", "goto", "to", "link"
+    )
+
+    fun unwrapRedirectUrl(uri: Uri?): String? {
+        if (!enabled || uri == null) return null
+        return try {
+            for (param in redirectTargetParams) {
+                val raw = uri.getQueryParameter(param)?.trim() ?: continue
+                val candidate = when {
+                    raw.startsWith("http://", true) || raw.startsWith("https://", true) -> raw
+                    raw.startsWith("http%3a", true) || raw.startsWith("https%3a", true) ->
+                        android.net.Uri.decode(raw)
+                    else -> continue
+                }
+                val candUri = Uri.parse(candidate)
+                if (!candUri.host.isNullOrBlank() &&
+                    !shouldBlock(candUri, uri.host, isMainFrame = true) &&
+                    !isAdRedirect(candUri, uri.host, isRedirect = false)
+                ) {
+                    return stripTrackingParams(candidate)
+                }
+            }
+            null
+        } catch (_: Exception) {
+            null
+        }
     }
 
     private fun isHostBlocked(host: String): Boolean {
