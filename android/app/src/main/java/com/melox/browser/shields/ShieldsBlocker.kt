@@ -175,7 +175,22 @@ object ShieldsBlocker {
         "trafficholder.com",
         "s0.2mdn.net",
         "tpc.googlesyndication.com",
-        "fundingchoicesmessages.google.com"
+        "fundingchoicesmessages.google.com",
+        "imasdk.googleapis.com",
+        "jads.co",
+        "poweredby.jads.co",
+        "syndication.exoclick.com",
+        "syndication.exdynsrv.com",
+        "a.magsrv.com",
+        "s.magsrv.com",
+        "a.realsrv.com",
+        "a.exoclick.com",
+        "a.tsyndicate.com",
+        "s.tsyndicate.com",
+        "xhamsterlive.com",
+        "xhspot.com",
+        "xhads.com",
+        "faphouse.com"
     )
 
     private val blockedHostKeywords = listOf(
@@ -277,7 +292,18 @@ object ShieldsBlocker {
         "/popunder",
         "/interstitial",
         "/vast.",
+        "/vast?",
+        "vast.xml",
         "/vmap",
+        "imasdk.googleapis",
+        "/preroll",
+        "/midroll",
+        "/spots/",
+        "/ad_spot",
+        "spot_id=",
+        "spotid=",
+        "xhamsterlive",
+        "faphouse",
         "/ads/",
         "/ad-logic/",
         "/adv/",
@@ -413,6 +439,7 @@ object ShieldsBlocker {
 
     private val trustedRedirectHosts = listOf(
         "google.", "youtube.", "youtu.be", "spotify.", "scdn.co", "spotifycdn.com",
+        "search.brave.com", "brave.com",
         "github.com", "hubcloud", "gdflix", "filepress", "drive.google",
         "mega.nz", "mediafire.com", "gofile.io", "pixeldrain.com", "telegram.", "t.me"
     )
@@ -483,6 +510,16 @@ object ShieldsBlocker {
     fun emptyResponse(uri: Uri? = null): WebResourceResponse {
         val full = uri?.toString()?.lowercase() ?: ""
         val path = uri?.path?.lowercase() ?: ""
+        if (full.contains("/vast") || full.contains("vast.xml") || full.contains("/vmap") || full.contains("imasdk.googleapis")) {
+            return WebResourceResponse(
+                "text/xml",
+                "utf-8",
+                200,
+                "OK",
+                emptyMap(),
+                ByteArrayInputStream("<VAST version=\"3.0\"></VAST>".toByteArray())
+            )
+        }
         if (path.contains("ad_break") ||
             path.contains("get_midroll_info") ||
             (full.contains("spotify.com") && (
