@@ -82,7 +82,8 @@ class BrowserActivity : AppCompatActivity() {
         var lastYtBrowseUrl: String? = null,
         var preview: Bitmap? = null,
         var isDesktopMode: Boolean = false,
-        var hasLoadedOnce: Boolean = false
+        var hasLoadedOnce: Boolean = false,
+        var returnToTabId: Int? = null
     )
 
     private lateinit var webContainer: FrameLayout
@@ -147,16 +148,30 @@ class BrowserActivity : AppCompatActivity() {
                     else -> null
                 }
                 if (sourceTab != null) {
+                    val isDedicatedMedia = sourceTab.modeHomeUrl == HOME_URL ||
+                        sourceTab.modeHomeUrl == YOUTUBE_URL ||
+                        sourceTab.modeHomeUrl == SPOTIFY_URL ||
+                        sourceTab.url.contains("youtube.com") ||
+                        sourceTab.url.contains("spotify.com")
+                    val isRealThirdPartyMedia = !isDedicatedMedia && durationMs >= 10_000L
+                    if (!isDedicatedMedia && (!isRealThirdPartyMedia || (!isPlaying && sourceTab !== lastMediaTab))) {
+                        return@runOnUiThread
+                    }
                     val isRealYtWatch = sourceTab.url.contains("/watch") || sourceTab.url.contains("/shorts/")
                     val isYtHomeOnly = sourceTab.modeHomeUrl == YOUTUBE_URL && !isRealYtWatch && sourceTab !== ytMiniTab
                     if (isPlaying && isYtHomeOnly && lastMediaTab != null && lastMediaTab !== sourceTab) {
                         return@runOnUiThread
                     }
                     if (isPlaying) {
-                        pauseOtherMediaTabs(sourceTab)
+                        val shouldPauseOthers = sourceTab !== lastMediaTab || !homePillIsPlaying
                         lastMediaTab = sourceTab
+                        if (shouldPauseOthers) {
+                            pauseOtherMediaTabs(sourceTab)
+                        }
                     } else if (lastMediaTab == null || (lastMediaTab !== ytMiniTab && !tabs.contains(lastMediaTab))) {
-                        lastMediaTab = sourceTab
+                        if (isDedicatedMedia || isRealThirdPartyMedia) {
+                            lastMediaTab = sourceTab
+                        }
                     } else if (sourceTab !== lastMediaTab && homePillIsPlaying) {
                         return@runOnUiThread
                     }
@@ -463,22 +478,28 @@ class BrowserActivity : AppCompatActivity() {
                             return;
                           }
                           if (host === 'music.youtube.com') {
-                            var handledPrev = false;
-                            if (window.__meloxActionHandlers && window.__meloxActionHandlers.previoustrack) {
-                              try { window.__meloxActionHandlers.previoustrack(); handledPrev = true; } catch(_){}
-                            }
-                            if (!handledPrev) {
+                            var ytmV = document.querySelector('video, audio');
+                            var ytmPastStart = !!(ytmV && isFinite(ytmV.currentTime) && ytmV.currentTime > 2.5);
+                            function triggerYtmPrev() {
+                              var h = window.__meloxActionHandlers && window.__meloxActionHandlers.previoustrack;
+                              if (h) {
+                                try { h(); return true; } catch(_){}
+                              }
                               var ytmMpP = document.getElementById('movie_player');
                               if (ytmMpP && typeof ytmMpP.previousVideo === 'function') {
-                                try { ytmMpP.previousVideo(); handledPrev = true; } catch(_){}
+                                try { ytmMpP.previousVideo(); return true; } catch(_){}
                               }
-                            }
-                            if (!handledPrev) {
                               var ymPrev = document.querySelector('ytmusic-player-bar .previous-button button, ytmusic-player-bar .previous-button, tp-yt-paper-icon-button.previous-button, button[aria-label*="Previous" i], .previous-button button, .previous-button');
                               if (ymPrev) {
                                 try { ymPrev.click(); } catch(_){}
                                 try { ymPrev.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true })); } catch(_){}
+                                return true;
                               }
+                              return false;
+                            }
+                            var didYtmPrev = triggerYtmPrev();
+                            if (didYtmPrev && ytmPastStart) {
+                              setTimeout(triggerYtmPrev, 220);
                             }
                             if (window.__meloxForceNotify) { setTimeout(window.__meloxForceNotify, 450); setTimeout(window.__meloxForceNotify, 1100); setTimeout(window.__meloxForceNotify, 1800); }
                             return;
@@ -647,24 +668,30 @@ class BrowserActivity : AppCompatActivity() {
                                   var playerPage = document.querySelector('ytmusic-player-page');
                                   var appLayout = document.querySelector('ytmusic-app-layout');
                                   var ppCs = playerPage ? window.getComputedStyle(playerPage) : null;
+                                  var ppR = playerPage ? playerPage.getBoundingClientRect() : null;
                                   var ppVis = ppCs && ppCs.display !== 'none' && ppCs.visibility !== 'hidden' && parseFloat(ppCs.opacity || '1') > 0.1 && ppCs.pointerEvents !== 'none';
                                   var hasOpenAttr = (appLayout && (appLayout.hasAttribute('player-page-open') || appLayout.hasAttribute('player-page-open_'))) ||
                                     (playerPage && (playerPage.hasAttribute('player-page-open') || playerPage.hasAttribute('player-page-open_')));
-                                  var isPlayerOpen = !!ppVis && !!hasOpenAttr;
+                                  var isVisFullscreen = !!(ppR && ppR.height > window.innerHeight * 0.5 && ppR.top < 120 && ppR.width > window.innerWidth * 0.7);
+                                  var isPlayerOpen = !!ppVis && (!!hasOpenAttr || isVisFullscreen);
                                   if (isPlayerOpen) {
-                                    var appEl = document.querySelector('ytmusic-app');
-                                    if (appLayout && typeof appLayout.closePlayerPage === 'function') { try { appLayout.closePlayerPage(); return 'collapsed'; } catch(_) {} }
-                                    if (appEl && typeof appEl.closePlayerPage === 'function') { try { appEl.closePlayerPage(); return 'collapsed'; } catch(_) {} }
-                                    var collapseBtn = document.querySelector('ytmusic-player-page .collapse-button button, ytmusic-player-page .collapse-button, ytmusic-player-page [aria-label*="Collapse" i], ytmusic-player-page [aria-label*="Close" i], ytmusic-player-bar .toggle-player-page-button button, ytmusic-player-bar tp-yt-paper-icon-button.toggle-player-page-button, tp-yt-paper-icon-button.toggle-player-page-button');
+                                    var collapseBtn = document.querySelector('ytmusic-player-page .collapse-button button, ytmusic-player-page .collapse-button, ytmusic-player-page [aria-label*="Collapse" i], ytmusic-player-page [aria-label*="Minimize" i], ytmusic-player-page [aria-label*="Close" i], ytmusic-player-bar .toggle-player-page-button button, ytmusic-player-bar tp-yt-paper-icon-button.toggle-player-page-button, tp-yt-paper-icon-button.toggle-player-page-button');
                                     if (!collapseBtn && playerPage) {
                                       var btns = playerPage.querySelectorAll('button, tp-yt-paper-icon-button, yt-icon-button');
                                       for (var i = 0; i < btns.length; i++) {
                                         var br = btns[i].getBoundingClientRect();
-                                        if (br.width > 0 && br.left < 120 && br.top < 140) { collapseBtn = btns[i]; break; }
+                                        if (br.width > 0 && br.height > 0 && br.left < 110 && br.top < 130) { collapseBtn = btns[i]; break; }
                                       }
                                     }
-                                    if (collapseBtn) { collapseBtn.click(); return 'collapsed'; }
-                                    var ptEl = document.elementFromPoint(44, 40);
+                                    if (collapseBtn) {
+                                      try { collapseBtn.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, composed: true })); } catch(_) {}
+                                      try { collapseBtn.click(); } catch(_) {}
+                                      return 'collapsed';
+                                    }
+                                    var appEl = document.querySelector('ytmusic-app');
+                                    if (appLayout && typeof appLayout.closePlayerPage === 'function') { try { appLayout.closePlayerPage(); return 'collapsed'; } catch(_) {} }
+                                    if (appEl && typeof appEl.closePlayerPage === 'function') { try { appEl.closePlayerPage(); return 'collapsed'; } catch(_) {} }
+                                    var ptEl = document.elementFromPoint(40, 44);
                                     if (ptEl) {
                                       var ptBtn = ptEl.closest('button, tp-yt-paper-icon-button, yt-icon-button, [role="button"]') || ptEl;
                                       ptBtn.click();
@@ -678,28 +705,75 @@ class BrowserActivity : AppCompatActivity() {
                                   var path = location.pathname || '/';
                                   var isHome = (path === '/' || path === '') && !/[?&](v|list|q)=/.test(location.search || '');
                                   if (!isHome) {
-                                    var homeTab = document.querySelector('ytmusic-pivot-bar-item-renderer a[href="/"], ytmusic-guide-entry-renderer a[href="/"]');
-                                    if (homeTab) { homeTab.click(); } else if (history.length > 1) { history.go(-(history.length - 1)); }
-                                    return 'navigated_home';
+                                    var homeTab = document.querySelector('ytmusic-pivot-bar-item-renderer a[href="/"], ytmusic-guide-entry-renderer a[href="/"], [tab-id="FEmusic_home"]');
+                                    if (!homeTab) {
+                                      var pivots = document.querySelectorAll('ytmusic-pivot-bar-item-renderer, ytmusic-guide-entry-renderer');
+                                      for (var p = 0; p < pivots.length; p++) {
+                                        if ((pivots[p].textContent || '').trim().toLowerCase() === 'home') { homeTab = pivots[p]; break; }
+                                      }
+                                    }
+                                    if (homeTab) {
+                                      try { homeTab.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, composed: true })); } catch(_) {}
+                                      try { homeTab.click(); } catch(_) {}
+                                      return 'navigated_home';
+                                    }
+                                    return 'at_home';
                                   }
                                   return 'at_home';
                                 })();
                                 """.trimIndent()
                             ) { res ->
-                                if (res?.contains("at_home") == true) {
-                                    promptLeaveMediaToHome("YT Music")
+                                if (res?.contains("collapsed") != true && res?.contains("navigated_home") != true) {
+                                    showHomeChooser()
                                 }
                             }
                         } else if (modeHome == SPOTIFY_URL) {
-                            if (isAtHome) {
-                                promptLeaveMediaToHome("Spotify")
-                            } else {
-                                webView.evaluateJavascript(
-                                    "(function(){ var h = document.querySelector('a[href=\"/\"], button[aria-label=\"Home\" i], [data-testid=\"home-button\"]'); if (h) { (h.closest('a, button') || h).click(); return 'spa'; } return 'fallback'; })();"
-                                ) { res ->
-                                    if (res?.contains("spa") != true) {
-                                        webView.loadUrl(SPOTIFY_URL)
+                            webView.evaluateJavascript(
+                                """
+                                (function(){
+                                  function fireClick(el) {
+                                    try { el.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, composed: true })); } catch(_) {}
+                                    try { el.click(); } catch(_) {}
+                                  }
+                                  var npvBtn = document.querySelector('[data-testid="npv-close-button"], button[aria-label*="Collapse" i], button[aria-label*="Minimize" i], button[aria-label*="Exit full screen" i], button[aria-label*="Close Now Playing" i]');
+                                  if (npvBtn && npvBtn.getBoundingClientRect().width > 0) {
+                                    fireClick(npvBtn);
+                                    return 'collapsed';
+                                  }
+                                  var pb = document.querySelector('[data-testid="control-button-playpause"], button[aria-label="Pause" i], button[aria-label="Play" i]');
+                                  var isFullNp = false;
+                                  if (pb) {
+                                    var pr = pb.getBoundingClientRect();
+                                    if (pr.top > window.innerHeight * 0.65 && pr.left > window.innerWidth * 0.25 && pr.left < window.innerWidth * 0.75) {
+                                      isFullNp = true;
                                     }
+                                  }
+                                  if (isFullNp) {
+                                    var topBtns = document.querySelectorAll('button');
+                                    for (var j = 0; j < topBtns.length; j++) {
+                                      var b = topBtns[j];
+                                      var blbl = ((b.getAttribute('aria-label') || '') + ' ' + (b.textContent || '')).toLowerCase();
+                                      if (/menu|setting|account|profile|log out|logout|search|library|option|more/.test(blbl)) continue;
+                                      var br = b.getBoundingClientRect();
+                                      if (br.width >= 20 && br.width <= 72 && br.height >= 20 && br.height <= 72 && br.left >= 0 && br.left <= 64 && br.top >= 0 && br.top <= 96) {
+                                        fireClick(b);
+                                        return 'collapsed';
+                                      }
+                                    }
+                                  }
+                                  var p = location.pathname || '/';
+                                  if (p === '/' || p === '' || p === '/home') return 'at_home';
+                                  var h = document.querySelector('a[href="/"], button[aria-label*="Home" i], [data-testid*="home"], [aria-label="Home" i]');
+                                  if (h) { fireClick(h.closest('a, button') || h); return 'spa'; }
+                                  if (window.history.length > 1) { window.history.back(); return 'spa'; }
+                                  return 'at_home';
+                                })();
+                                """.trimIndent()
+                            ) { res ->
+                                when {
+                                    res?.contains("collapsed") == true || res?.contains("spa") == true -> Unit
+                                    res?.contains("at_home") == true -> showHomeChooser()
+                                    else -> webView.evaluateJavascript("window.history.back();", null)
                                 }
                             }
                         } else if (isAtHome) {
@@ -728,6 +802,18 @@ class BrowserActivity : AppCompatActivity() {
                         webView.settings.cacheMode = WebSettings.LOAD_CACHE_ELSE_NETWORK
                         webView.goBack()
                         webView.postDelayed({ webView.settings.cacheMode = WebSettings.LOAD_DEFAULT }, 800L)
+                    } else if (activeTab.returnToTabId != null) {
+                        val childTab = activeTab
+                        val retTab = tabs.firstOrNull { it.id == childTab.returnToTabId }
+                        if (retTab != null) {
+                            switchToTab(tabs.indexOf(retTab))
+                            val rmIdx = tabs.indexOf(childTab)
+                            if (rmIdx in tabs.indices && tabs.size > 1) {
+                                closeTab(rmIdx)
+                            }
+                        } else {
+                            showHomeChooser()
+                        }
                     } else {
                         showHomeChooser()
                     }
@@ -750,7 +836,12 @@ class BrowserActivity : AppCompatActivity() {
             showAddHomeShortcutDialog()
         }
         findViewById<View>(R.id.btnHomeBrowser).setOnClickListener {
-            val browserTabs = tabs.filter { it.modeHomeUrl == null && !it.isPrivate }
+            val browserTabs = tabs.filter {
+                it.modeHomeUrl == null && !it.isPrivate &&
+                    !it.url.contains("music.youtube.com") &&
+                    !it.url.contains("m.youtube.com") &&
+                    !it.url.contains("open.spotify.com")
+            }
             when {
                 browserTabs.size > 1 -> {
                     homeChooserContainer.visibility = View.GONE
@@ -758,7 +849,9 @@ class BrowserActivity : AppCompatActivity() {
                     showTabSwitcher()
                 }
                 browserTabs.size == 1 -> {
-                    switchToTab(tabs.indexOf(browserTabs[0]))
+                    val target = browserTabs[0]
+                    target.returnToTabId = null
+                    switchToTab(tabs.indexOf(target))
                     if (activeTab.url.isBlank()) {
                         openNewTabStartPage(isPrivate = false)
                     }
@@ -1450,15 +1543,24 @@ class BrowserActivity : AppCompatActivity() {
         val pauseJs = """
             (function(){
               try {
+                window.__meloxAllowMiniPause = true;
+                window.__meloxMiniLock = false;
+                if (window.__meloxActiveMediaEl) {
+                  try { window.__meloxActiveMediaEl.pause(); } catch (_) {}
+                }
                 document.querySelectorAll('audio, video').forEach(function(m) {
                   try { if (!m.paused) m.pause(); } catch (_) {}
                 });
                 var mp = document.getElementById('movie_player');
-                if (mp && mp.pauseVideo) { try { mp.pauseVideo(); } catch (_) {} }
+                if (mp) {
+                  if (mp.pauseVideo) { try { mp.pauseVideo(); } catch (_) {} }
+                  if (mp.stopVideo) { try { mp.stopVideo(); } catch (_) {} }
+                }
                 var sp = document.querySelector('[data-testid="control-button-playpause"]');
                 if (sp && /pause/i.test(sp.getAttribute('aria-label') || '')) {
                   try { sp.click(); } catch (_) {}
                 }
+                setTimeout(function() { window.__meloxAllowMiniPause = false; }, 1500);
               } catch (_) {}
             })();
         """.trimIndent()
@@ -1468,8 +1570,8 @@ class BrowserActivity : AppCompatActivity() {
             }
         }
         val mini = ytMiniTab
-        if (mini != null && mini !== exceptTab && exceptTab.modeHomeUrl != YOUTUBE_URL) {
-            try { mini.webView.evaluateJavascript(pauseJs, null) } catch (_: Exception) {}
+        if (mini != null && mini !== exceptTab) {
+            try { closeYtMiniPlayer() } catch (_: Exception) {}
         }
     }
 
@@ -1581,20 +1683,11 @@ class BrowserActivity : AppCompatActivity() {
                     }
                 val targetWv = if (target?.modeHomeUrl == YOUTUBE_URL && ytMiniTab != null) ytMiniTab!!.webView else target?.webView
                 if (cmd == "pause") {
+                    val hardPauseJs = "(function(){try{window.__meloxAllowMiniPause=true;window.__meloxMiniLock=false;if(window.__meloxActiveMediaEl){try{window.__meloxActiveMediaEl.pause();}catch(_){}}var mp=document.getElementById('movie_player');if(mp&&mp.pauseVideo)try{mp.pauseVideo();}catch(_){}var sp=document.querySelector('[data-testid=\"control-button-playpause\"]');if(sp&&/pause/i.test(sp.getAttribute('aria-label')||''))try{sp.click();}catch(_){}var ytm=document.querySelector('#play-pause-button');if(ytm&&/pause/i.test(ytm.getAttribute('aria-label')||ytm.title||''))try{ytm.click();}catch(_){}document.querySelectorAll('audio,video').forEach(function(m){try{if(!m.paused)m.pause();}catch(_){}});setTimeout(function(){window.__meloxAllowMiniPause=false;},1500);}catch(_){}})();"
                     for (t in tabs) {
-                        if (t.modeHomeUrl == HOME_URL || t.modeHomeUrl == YOUTUBE_URL || t.modeHomeUrl == SPOTIFY_URL || t.url.contains("youtube.com") || t.url.contains("spotify.com")) {
-                            try {
-                                t.webView.evaluateJavascript(
-                                    "(function(){if(window.__meloxActiveMediaEl){try{window.__meloxActiveMediaEl.pause();}catch(_){}}document.querySelectorAll('audio,video').forEach(function(m){try{if(!m.paused)m.pause();}catch(_){}});})();",
-                                    null
-                                )
-                            } catch (_: Exception) {}
-                        }
+                        try { t.webView.evaluateJavascript(hardPauseJs, null) } catch (_: Exception) {}
                     }
-                    ytMiniTab?.webView?.evaluateJavascript(
-                        "(function(){var mp=document.getElementById('movie_player');if(mp&&mp.pauseVideo)try{mp.pauseVideo();}catch(_){}document.querySelectorAll('audio,video').forEach(function(m){try{if(!m.paused)m.pause();}catch(_){}});})();",
-                        null
-                    )
+                    ytMiniTab?.webView?.evaluateJavascript(hardPauseJs, null)
                 } else {
                     targetWv?.evaluateJavascript(
                         "(function(){var sp=document.querySelector('[data-testid=\"control-button-playpause\"]');if(sp&&/play/i.test(sp.getAttribute('aria-label')||'')){sp.click();return;}var ytm=document.querySelector('#play-pause-button');if(ytm&&/play/i.test(ytm.getAttribute('aria-label')||ytm.title||'')){ytm.click();return;}var mp=document.getElementById('movie_player');if(mp&&mp.playVideo){try{mp.playVideo();}catch(_){}}if(window.__meloxActiveMediaEl){try{window.__meloxActiveMediaEl.play();}catch(_){}}document.querySelectorAll('audio,video').forEach(function(m){try{if(m.paused)m.play();}catch(_){}});})();",
@@ -1646,6 +1739,10 @@ class BrowserActivity : AppCompatActivity() {
             )
             setOnClickListener {
                 cancelSleepTimer()
+                val hardStopJs = "(function(){try{window.__meloxAllowMiniPause=true;window.__meloxMiniLock=false;if(window.__meloxActiveMediaEl){try{window.__meloxActiveMediaEl.pause();}catch(_){}}var mp=document.getElementById('movie_player');if(mp){if(mp.pauseVideo)try{mp.pauseVideo();}catch(_){}if(mp.stopVideo)try{mp.stopVideo();}catch(_){}}var sp=document.querySelector('[data-testid=\"control-button-playpause\"]');if(sp&&/pause/i.test(sp.getAttribute('aria-label')||''))try{sp.click();}catch(_){}document.querySelectorAll('audio,video').forEach(function(m){try{if(!m.paused)m.pause();}catch(_){}});}catch(_){}})();"
+                for (t in tabs) {
+                    try { t.webView.evaluateJavascript(hardStopJs, null) } catch (_: Exception) {}
+                }
                 stopAllMediaPlaybackByTimer()
                 closeYtMiniPlayer()
                 val stopIntent = Intent(this@BrowserActivity, PlaybackService::class.java).apply {
@@ -2746,6 +2843,7 @@ class BrowserActivity : AppCompatActivity() {
     }
 
     private fun showHomeChooser() {
+        for (t in tabs) { t.returnToTabId = null }
         if (tabs.isNotEmpty() && activeTab.isPrivate) {
             purgePrivateTabsOnExit()
         } else if (tabs.isNotEmpty() && activeTab.url.isNotBlank()) {
@@ -3048,6 +3146,27 @@ class BrowserActivity : AppCompatActivity() {
                     return true
                 }
                 val cleaned = ShieldsBlocker.stripTrackingParams(raw)
+                val isCustomShortcut = tab.modeHomeUrl != null &&
+                    tab.modeHomeUrl != HOME_URL &&
+                    tab.modeHomeUrl != YOUTUBE_URL &&
+                    tab.modeHomeUrl != SPOTIFY_URL
+                if (isCustomShortcut && isCrossDomain && request?.hasGesture() == true) {
+                    val newTab = createTab(isPrivate = false).apply {
+                        url = cleaned
+                        returnToTabId = tab.id
+                    }
+                    tabs.add(newTab)
+                    webContainer.addView(
+                        newTab.webView,
+                        FrameLayout.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT,
+                            ViewGroup.LayoutParams.MATCH_PARENT
+                        )
+                    )
+                    switchToTab(tabs.lastIndex)
+                    newTab.webView.loadUrl(cleaned)
+                    return true
+                }
                 if (cleaned != raw) {
                     view?.loadUrl(cleaned)
                     return true
@@ -3065,12 +3184,14 @@ class BrowserActivity : AppCompatActivity() {
                 ) {
                     closeYtMiniPlayer()
                 }
-                if (tab == activeTab) {
+                if (tab == activeTab && tab.modeHomeUrl == null) {
                     if (!url.isNullOrBlank() && url != "https://melox.local/") {
                         urlBar.setText(url)
                     } else {
                         urlBar.setText("")
                     }
+                }
+                if (tab == activeTab) {
                     if (!tab.hasLoadedOnce &&
                         homeChooserContainer.visibility != View.VISIBLE &&
                         (tab.modeHomeUrl == HOME_URL || tab.modeHomeUrl == YOUTUBE_URL || tab.modeHomeUrl == SPOTIFY_URL)
@@ -3099,7 +3220,7 @@ class BrowserActivity : AppCompatActivity() {
                 tab.url = url ?: ""
                 updateLastYtBrowseUrl(tab, url)
                 if (tab == activeTab) {
-                    if (!url.isNullOrBlank() && url != "https://melox.local/") {
+                    if (tab.modeHomeUrl == null && !url.isNullOrBlank() && url != "https://melox.local/") {
                         urlBar.setText(url)
                     }
                     injectMediaSessionObserver()
@@ -4212,7 +4333,7 @@ class BrowserActivity : AppCompatActivity() {
         if (tab.webView.url.isNullOrBlank() && u.startsWith("http") && u != "https://melox.local/") {
             tab.webView.loadUrl(u)
         }
-        urlBar.setText(if (u.isNotBlank() && u != "https://melox.local/") u else "")
+        urlBar.setText(if (tab.modeHomeUrl == null && u.isNotBlank() && u != "https://melox.local/") u else "")
         updateTabBadge()
         if (ytMiniTab != null && tab.modeHomeUrl == YOUTUBE_URL) {
             ytMiniTab?.webView?.visibility = View.VISIBLE
@@ -4539,6 +4660,7 @@ class BrowserActivity : AppCompatActivity() {
             (function(){
               window.__meloxMiniLock = true;
               window.__meloxAllowMiniPause = false;
+              setTimeout(function() { window.__meloxMiniLock = false; }, 1200);
               if (!HTMLMediaElement.prototype.__meloxOrigPause) {
                 HTMLMediaElement.prototype.__meloxOrigPause = HTMLMediaElement.prototype.pause;
                 HTMLMediaElement.prototype.pause = function() {
@@ -4817,7 +4939,11 @@ class BrowserActivity : AppCompatActivity() {
             captureTabPreview(activeTab)
         }
         val browserTabs = tabs.mapIndexedNotNull { idx, t ->
-            if (t.modeHomeUrl == null) idx to t else null
+            if (t.modeHomeUrl == null &&
+                !t.url.contains("music.youtube.com") &&
+                !t.url.contains("m.youtube.com") &&
+                !t.url.contains("open.spotify.com")
+            ) idx to t else null
         }
         tvTabSwitcherTitle.text = "Tabs (${browserTabs.size})"
         tabGridContainer.removeAllViews()
@@ -5866,6 +5992,33 @@ class BrowserActivity : AppCompatActivity() {
                   document.addEventListener(evt, blockEvt, true);
                 });
                 window.addEventListener('blur', blockEvt, true);
+                if (location.hostname.indexOf('youtube.com') !== -1 && !window.__meloxAntiIdleHooked) {
+                  window.__meloxAntiIdleHooked = true;
+                  try { window._lact = Date.now(); } catch (_) {}
+                  setInterval(function() {
+                    try { window._lact = Date.now(); } catch (_) {}
+                    try {
+                      var dialogs = document.querySelectorAll('ytmusic-you-there-renderer, ytd-you-there-renderer, ytm-you-there-renderer, yt-confirm-dialog-renderer, tp-yt-paper-dialog');
+                      for (var i = 0; i < dialogs.length; i++) {
+                        var d = dialogs[i];
+                        var txt = (d.textContent || '').toLowerCase();
+                        if (txt.indexOf('continue watching') !== -1 || txt.indexOf('video paused') !== -1 || txt.indexOf('are you still watching') !== -1) {
+                          var yesBtn = d.querySelector('#confirm-button button, #confirm-button, button, yt-button-renderer');
+                          if (yesBtn && /yes|ok|continue/i.test((yesBtn.textContent || '').trim())) {
+                            try { yesBtn.click(); } catch (_) {}
+                          }
+                          var paper = d.closest ? (d.closest('tp-yt-paper-dialog') || d) : d;
+                          paper.style.setProperty('display', 'none', 'important');
+                          var bd = document.querySelector('tp-yt-iron-overlay-backdrop');
+                          if (bd) bd.style.setProperty('display', 'none', 'important');
+                          document.querySelectorAll('video, audio').forEach(function(m) {
+                            try { if (m.paused && !m.ended) m.play(); } catch (_) {}
+                          });
+                        }
+                      }
+                    } catch (_) {}
+                  }, 1200);
+                }
                 window.__meloxTouchHeld = false;
                 window.__meloxTouchDownAt = 0;
                 ['touchstart', 'pointerdown'].forEach(function(ev) {
@@ -6012,7 +6165,7 @@ class BrowserActivity : AppCompatActivity() {
               if (location.hostname.indexOf('youtube.com') !== -1 && !window.__meloxYtmTouchGuard) {
                 window.__meloxYtmTouchGuard = true;
                 var isYtmOnly = (location.hostname === 'music.youtube.com');
-                var ytmMoveThreshSq = isYtmOnly ? 16 : 196;
+                var ytmMoveThreshSq = isYtmOnly ? 144 : 196;
                 var ytmStartX = 0, ytmStartY = 0, ytmMoved = false, ytmStartAt = 0, ytmWasScrolling = false;
                 window.__meloxYtmLastScrollAt = 0;
                 window.__meloxYtmScrollBlockUntil = 0;
@@ -6034,35 +6187,32 @@ class BrowserActivity : AppCompatActivity() {
                     if (dx * dx + dy * dy > ytmMoveThreshSq) {
                       ytmMoved = true;
                       window.__meloxYtmLastScrollAt = Date.now();
-                      if (isYtmOnly) window.__meloxYtmScrollBlockUntil = Date.now() + 600;
+                      if (isYtmOnly) window.__meloxYtmScrollBlockUntil = Date.now() + 120;
                     }
                   }
                 }, { capture: true, passive: true });
                 window.addEventListener('touchcancel', function() {
                   if (isYtmOnly) {
                     ytmMoved = true;
-                    window.__meloxYtmScrollBlockUntil = Date.now() + 500;
+                    window.__meloxYtmScrollBlockUntil = Date.now() + 100;
                   }
                 }, { capture: true, passive: true });
                 window.addEventListener('scroll', function() {
                   window.__meloxYtmLastScrollAt = Date.now();
-                  if (isYtmOnly) window.__meloxYtmScrollBlockUntil = Date.now() + 550;
+                  if (isYtmOnly) window.__meloxYtmScrollBlockUntil = Date.now() + 120;
                 }, { capture: true, passive: true });
-                ['click', 'touchend', 'pointerup'].forEach(function(evtName) {
-                  window.addEventListener(evtName, function(ev) {
-                    if (!isYtmOnly && evtName !== 'click') return;
-                    var tgt = ev.target;
-                    if (tgt && tgt.closest && tgt.closest('ytmusic-nav-bar, ytmusic-player-bar, ytmusic-pivot-bar-renderer, ytm-mobile-topbar-renderer, ytm-pivot-bar-renderer, #player-container-id, .ytp-chrome-bottom')) return;
-                    var heldMs = ytmStartAt > 0 ? (Date.now() - ytmStartAt) : 100;
-                    var badHold = isYtmOnly ? (heldMs < 45 || heldMs > 480) : (heldMs > 850);
-                    var scrollBlocked = isYtmOnly ? (Date.now() < window.__meloxYtmScrollBlockUntil || ytmWasScrolling) : ytmWasScrolling;
-                    if (ytmMoved || scrollBlocked || badHold) {
-                      if (ev.cancelable) ev.preventDefault();
-                      ev.stopPropagation();
-                      ev.stopImmediatePropagation();
-                    }
-                  }, true);
-                });
+                window.addEventListener('click', function(ev) {
+                  var tgt = ev.target;
+                  if (tgt && tgt.closest && tgt.closest('ytmusic-nav-bar, ytmusic-player-bar, ytmusic-pivot-bar-renderer, ytm-mobile-topbar-renderer, ytm-pivot-bar-renderer, #player-container-id, .ytp-chrome-bottom')) return;
+                  var heldMs = ytmStartAt > 0 ? (Date.now() - ytmStartAt) : 100;
+                  var badHold = isYtmOnly ? (heldMs > 750) : (heldMs > 850);
+                  var scrollBlocked = isYtmOnly ? (Date.now() < window.__meloxYtmScrollBlockUntil || ytmWasScrolling) : ytmWasScrolling;
+                  if (ytmMoved || scrollBlocked || badHold) {
+                    if (ev.cancelable) ev.preventDefault();
+                    ev.stopPropagation();
+                    ev.stopImmediatePropagation();
+                  }
+                }, true);
               }
 
               window.__meloxIsPrivate = ${if (targetTab.isPrivate) "true" else "false"};
@@ -6393,7 +6543,7 @@ class BrowserActivity : AppCompatActivity() {
                 if (!document.getElementById(styleId) && document.head) {
                   var st = document.createElement('style');
                   st.id = styleId;
-                  st.textContent = '*, *::before, *::after { -webkit-tap-highlight-color: transparent !important; } yt-touch-feedback-shape, .yt-spec-touch-feedback-shape, .yt-spec-touch-feedback-shape__fill, .yt-spec-touch-feedback-shape__stroke, tp-yt-paper-ripple, paper-ripple, yt-interaction, .yt-interaction, [class*="touch-feedback"] { display: none !important; opacity: 0 !important; visibility: hidden !important; background: transparent !important; } ytm-video-with-context-renderer:active, ytm-rich-item-renderer:active, ytm-compact-video-renderer:active, ytm-media-item:active { background: transparent !important; box-shadow: none !important; } [data-testid="upgrade-button"], [data-testid="install-app-link"], [data-testid="ad-slot-container"], [data-testid="hpto-parent-container"], [data-testid="context-item-info-ad"], a[href*="spotify.com/download"], a[href="/download"], ytmusic-mealbar-promo-renderer, ytmusic-chip-cloud-renderer, ytmusic-feed-filter-chip-bar-renderer, ytmusic-av-toggle .video-button, ytmusic-av-toggle [aria-label="Video" i], ytmusic-av-toggle .av-toggle-button:nth-child(2), .ytp-ad-module, .ytp-ad-overlay-container, ytd-ad-slot-renderer, ytm-ad-slot-renderer, ad-slot-renderer, ytm-in-feed-ad-layout-renderer, ytd-in-feed-ad-layout-renderer, ytm-promoted-video-renderer, ytd-promoted-video-renderer, ytm-promoted-sparkles-web-renderer, ytd-promoted-sparkles-web-renderer, ytm-promoted-sparkles-text-search-renderer, ytm-compact-promoted-item-renderer, ytm-statement-banner-renderer, ytm-brand-video-shelf-renderer, ytm-brand-video-singleton-renderer, ytm-search-pyv-renderer, ytm-reel-shelf-renderer, ytm-reel-item-renderer, ytm-rich-grid-slim-media, ytm-shorts-lockup-view-model, ytm-shorts-lockup-view-model-v2, shorts-lockup-view-model, shorts-lockup-view-model-v2, ytd-reel-shelf-renderer, ytd-rich-shelf-renderer[is-shorts], ytd-mini-guide-entry-renderer[aria-label="Shorts"], ytm-open-app-button-renderer, .open-app-button, ytm-mobile-topbar-renderer yt-button-view-model, ytm-mobile-topbar-renderer .yt-spec-button-view-model, ytm-mobile-topbar-renderer a[href*="app.goo.gl"], ytm-mobile-topbar-renderer a[href*="intent:"], ytmusic-nav-bar a[href*="app.goo.gl"], ytmusic-nav-bar a[href*="intent:"], ytmusic-nav-bar .open-app-button, [aria-label*="Open App" i], [aria-label*="Get App" i], [aria-label*="Open in app" i], ytm-upsell-dialog-renderer, ytmusic-upsell-dialog-renderer, .ytp-speedmaster-overlay, ytm-speedmaster-edu, [class*="speedmaster"], ytmusic-nav-bar a.ytmusic-logo, ytmusic-nav-bar ytmusic-logo, ytmusic-nav-bar .left-content a[href="/"], ytm-home-logo, a#home-icon, ytm-mobile-topbar-renderer ytm-home-logo, ytm-mobile-topbar-renderer a[href="/"], ytm-topbar-logo-renderer, ytd-topbar-logo-renderer, #SIvCob, .uU7dJb, .o3j99.c93Gbe, ins.adsbygoogle, [id*="google_ads"], [id^="div-gpt-ad"], [id^="taboola-"], [id^="outbrain_widget_"], [id*="ad-banner"], [id*="ad_banner"], [class*="ad-banner"], [class*="ad_banner"], [class*="popup-ad"], [class*="popunder"], [class*="interstitial"], [class*="overlay-ad"], [class*="sticky-ad"], [class*="floating-ad"], [class*="adsbox"], [data-ad-slot], [data-ad-client], [data-ad], [data-ad-id], [data-ad-unit], [data-banner], [data-spot], [data-zone], [data-ts], [data-exo], [data-zoneid], [class*="ad-spot"], [class*="adspot"], [class*="ad_spot"], [class*="ad-container"], [class*="ad_container"], [class*="ad-wrapper"], [class*="ad_wrapper"], [class*="ad_block"], [class*="ad-block"], [data-ad-template], [data-native-ad], [data-promo], [class*="native-widget"], [class*="native_widget"], [class*="ad-widget"], [class*="ad_widget"], [class*="ad-template"], [class*="ad-box"], [class*="ad_box"], [class*="ad-card"], [class*="ad_card"], [class*="ad-list"], [class*="ad-grid"], [class*="ad-row"], [class*="ad-strip"], [class*="promo-card"], [class*="promo-box"], [class*="promo-grid"], [class*="promo-list"], [class*="promo-widget"], [class*="sponsored-content"], [class*="sponsored-box"], [class*="sponsored-widget"], [class*="sponsored-grid"], [class*="traffic-widget"], [class*="thumb-ad"], [class*="in-player-ad"], [class*="ad-badge"], [class*="ad-label"], .ima-ad-container, .vjs-ima3-ad-container, [class*="player-ad-overlay"], [class*="preroll-overlay"], [class*="overlay-banner"], [class*="xp-ad"], [class*="xp-preroll"], [class*="xplayer-ad"], [class*="spot-container"], [class*="xh-spot"], [data-spot-id], [data-role="spot"], a[href*="faphouse" i], a[href*="xhamsterlive" i], iframe[src*="ads"], iframe[src*="doubleclick"], iframe[src*="magsrv"], iframe[src*="exoclick"], iframe[src*="tsyndicate"], iframe[src*="realsrv"], iframe[src*="juicyads"], iframe[src*="trafficjunky"], iframe[id*="google_ads"], iframe[name*="google_ads"], a[href*="1xbet" i], a[href*="1xgames" i], a[href*="betway" i], a[href*="melbet" i], a[href*="parimatch" i], a[href*="stripchat" i], a[href*="chaturbate" i], a[href*="bongacams" i], a[href*="livejasmin" i], a[href*="camsoda" i], a[href*="xlovecam" i], a[href*="strpst" i], img[src*="1xbet" i], img[alt*="1xbet" i], div[style*="z-index: 2147483647"], div[style*="z-index:2147483647"] { display: none !important; } @supports selector(:has(*)) { ytd-guide-entry-renderer:has(a[title="Shorts"]), grid-shelf-view-model:has(a[href*="/shorts/"]), ytm-shelf-renderer:has(a[href*="/shorts/"]), ytm-horizontal-card-list-renderer:has(a[href*="/shorts/"]), ytm-rich-section-renderer:has(ytm-reel-shelf-renderer), ytm-rich-section-renderer:has(ytm-shorts-lockup-view-model), ytm-rich-section-renderer:has(ytm-shorts-lockup-view-model-v2), ytm-rich-section-renderer:has(shorts-lockup-view-model), ytm-rich-section-renderer:has(a[href*="/shorts/"]), ytm-video-with-context-renderer:has(a[href*="/shorts/"]), ytm-compact-video-renderer:has(a[href*="/shorts/"]), ytm-rich-item-renderer:has(a[href*="/shorts/"]), ytm-video-with-context-renderer:has([overlay-style="SHORTS"]), ytm-compact-video-renderer:has([overlay-style="SHORTS"]), ytm-pivot-bar-item-renderer:has(.pivot-shorts), ytm-pivot-bar-item-renderer:has([aria-label*="Shorts" i]) { display: none !important; } } ytmusic-nav-bar { background: #09090B !important; background-color: #09090B !important; height: 46px !important; min-height: 46px !important; padding-top: 0 !important; } ytm-mobile-topbar-renderer { height: 48px !important; min-height: 48px !important; padding-top: 0 !important; } ytm-mobile-topbar-renderer .mobile-topbar-header-content { display: flex !important; align-items: center !important; height: 48px !important; } html[dark] ytm-mobile-topbar-renderer { background: #09090B !important; background-color: #09090B !important; } html.melox-yt-watch ytm-mobile-topbar-renderer, html.melox-yt-watch #header-bar, html.melox-yt-watch header.mobile-topbar-header, html.melox-yt-watch ytm-header-bar { display: none !important; } html.melox-yt-watch body, html.melox-yt-watch ytm-app, html.melox-yt-watch ytm-app.sticky-player, html.melox-yt-watch #app, html.melox-yt-watch .page-container, html.melox-yt-watch ytm-watch, html.melox-yt-watch .watch-below-the-player, html.melox-yt-watch ytm-single-column-watch-next-results-renderer, html.melox-yt-watch ytm-slim-video-metadata-section-renderer { padding-top: 0px !important; } html.melox-yt-watch #player-container-id, html.melox-yt-watch .player-container.sticky-player { top: 0px !important; margin-top: 0px !important; z-index: 30 !important; } html.melox-yt-watch ytm-related-chip-cloud-renderer, html.melox-yt-watch ytm-watch ytm-feed-filter-chip-bar-renderer { position: static !important; top: auto !important; } ytmusic-app-layout > #nav-bar-background { background: #09090B !important; } ytmusic-app, ytmusic-app-layout { pointer-events: auto !important; }';
+                  st.textContent = '*, *::before, *::after { -webkit-tap-highlight-color: transparent !important; } yt-touch-feedback-shape, .yt-spec-touch-feedback-shape, .yt-spec-touch-feedback-shape__fill, .yt-spec-touch-feedback-shape__stroke, tp-yt-paper-ripple, paper-ripple, yt-interaction, .yt-interaction, [class*="touch-feedback"] { display: none !important; opacity: 0 !important; visibility: hidden !important; background: transparent !important; } ytm-video-with-context-renderer:active, ytm-rich-item-renderer:active, ytm-compact-video-renderer:active, ytm-media-item:active { background: transparent !important; box-shadow: none !important; } [data-testid="upgrade-button"], [data-testid="install-app-link"], [data-testid="ad-slot-container"], [data-testid="hpto-parent-container"], [data-testid="context-item-info-ad"], a[href*="spotify.com/download"], a[href="/download"], ytmusic-mealbar-promo-renderer, ytmusic-chip-cloud-renderer, ytmusic-feed-filter-chip-bar-renderer, ytmusic-av-toggle .video-button, ytmusic-av-toggle [aria-label="Video" i], ytmusic-av-toggle .av-toggle-button:nth-child(2), ytmusic-player-page .fullscreen-button, ytmusic-player .fullscreen-button, tp-yt-paper-icon-button.fullscreen-button, ytmusic-player-bar .fullscreen-button, #player .fullscreen-button, ytmusic-player-page [aria-label*="full screen" i], ytmusic-player-page [aria-label*="fullscreen" i], .ytp-ad-module, .ytp-ad-overlay-container, ytd-ad-slot-renderer, ytm-ad-slot-renderer, ad-slot-renderer, ytm-in-feed-ad-layout-renderer, ytd-in-feed-ad-layout-renderer, ytm-promoted-video-renderer, ytd-promoted-video-renderer, ytm-promoted-sparkles-web-renderer, ytd-promoted-sparkles-web-renderer, ytm-promoted-sparkles-text-search-renderer, ytm-compact-promoted-item-renderer, ytm-statement-banner-renderer, ytm-brand-video-shelf-renderer, ytm-brand-video-singleton-renderer, ytm-search-pyv-renderer, ytm-reel-shelf-renderer, ytm-reel-item-renderer, ytm-rich-grid-slim-media, ytm-shorts-lockup-view-model, ytm-shorts-lockup-view-model-v2, shorts-lockup-view-model, shorts-lockup-view-model-v2, ytd-reel-shelf-renderer, ytd-rich-shelf-renderer[is-shorts], ytd-mini-guide-entry-renderer[aria-label="Shorts"], ytm-open-app-button-renderer, .open-app-button, ytm-mobile-topbar-renderer yt-button-view-model, ytm-mobile-topbar-renderer .yt-spec-button-view-model, ytm-mobile-topbar-renderer a[href*="app.goo.gl"], ytm-mobile-topbar-renderer a[href*="intent:"], ytmusic-nav-bar a[href*="app.goo.gl"], ytmusic-nav-bar a[href*="intent:"], ytmusic-nav-bar .open-app-button, [aria-label*="Open App" i], [aria-label*="Get App" i], [aria-label*="Open in app" i], ytm-upsell-dialog-renderer, ytmusic-upsell-dialog-renderer, .ytp-speedmaster-overlay, ytm-speedmaster-edu, [class*="speedmaster"], ytmusic-nav-bar a.ytmusic-logo, ytmusic-nav-bar ytmusic-logo, ytmusic-nav-bar .left-content a[href="/"], ytm-home-logo, a#home-icon, ytm-mobile-topbar-renderer ytm-home-logo, ytm-mobile-topbar-renderer a[href="/"], ytm-topbar-logo-renderer, ytd-topbar-logo-renderer, #SIvCob, .uU7dJb, .o3j99.c93Gbe, ins.adsbygoogle, [id*="google_ads"], [id^="div-gpt-ad"], [id^="taboola-"], [id^="outbrain_widget_"], [id*="ad-banner"], [id*="ad_banner"], [class*="ad-banner"], [class*="ad_banner"], [class*="popup-ad"], [class*="popunder"], [class*="interstitial"], [class*="overlay-ad"], [class*="sticky-ad"], [class*="floating-ad"], [class*="adsbox"], [data-ad-slot], [data-ad-client], [data-ad], [data-ad-id], [data-ad-unit], [data-banner], [data-spot], [data-zone], [data-ts], [data-exo], [data-zoneid], [class*="ad-spot"], [class*="adspot"], [class*="ad_spot"], [class*="ad-container"], [class*="ad_container"], [class*="ad-wrapper"], [class*="ad_wrapper"], [class*="ad_block"], [class*="ad-block"], [data-ad-template], [data-native-ad], [data-promo], [class*="native-widget"], [class*="native_widget"], [class*="ad-widget"], [class*="ad_widget"], [class*="ad-template"], [class*="ad-box"], [class*="ad_box"], [class*="ad-card"], [class*="ad_card"], [class*="ad-list"], [class*="ad-grid"], [class*="ad-row"], [class*="ad-strip"], [class*="promo-card"], [class*="promo-box"], [class*="promo-grid"], [class*="promo-list"], [class*="promo-widget"], [class*="sponsored-content"], [class*="sponsored-box"], [class*="sponsored-widget"], [class*="sponsored-grid"], [class*="traffic-widget"], [class*="thumb-ad"], [class*="in-player-ad"], [class*="ad-badge"], [class*="ad-label"], .ima-ad-container, .vjs-ima3-ad-container, [class*="player-ad-overlay"], [class*="preroll-overlay"], [class*="overlay-banner"], [class*="xp-ad"], [class*="xp-preroll"], [class*="xplayer-ad"], [class*="spot-container"], [class*="xh-spot"], [data-spot-id], [data-role="spot"], a[href*="faphouse" i], a[href*="xhamsterlive" i], iframe[src*="ads"], iframe[src*="doubleclick"], iframe[src*="magsrv"], iframe[src*="exoclick"], iframe[src*="tsyndicate"], iframe[src*="realsrv"], iframe[src*="juicyads"], iframe[src*="trafficjunky"], iframe[id*="google_ads"], iframe[name*="google_ads"], a[href*="1xbet" i], a[href*="1xgames" i], a[href*="betway" i], a[href*="melbet" i], a[href*="parimatch" i], a[href*="stripchat" i], a[href*="chaturbate" i], a[href*="bongacams" i], a[href*="livejasmin" i], a[href*="camsoda" i], a[href*="xlovecam" i], a[href*="strpst" i], img[src*="1xbet" i], img[alt*="1xbet" i], div[style*="z-index: 2147483647"], div[style*="z-index:2147483647"] { display: none !important; } @supports selector(:has(*)) { ytd-guide-entry-renderer:has(a[title="Shorts"]), grid-shelf-view-model:has(a[href*="/shorts/"]), ytm-shelf-renderer:has(a[href*="/shorts/"]), ytm-horizontal-card-list-renderer:has(a[href*="/shorts/"]), ytm-rich-section-renderer:has(ytm-reel-shelf-renderer), ytm-rich-section-renderer:has(ytm-shorts-lockup-view-model), ytm-rich-section-renderer:has(ytm-shorts-lockup-view-model-v2), ytm-rich-section-renderer:has(shorts-lockup-view-model), ytm-rich-section-renderer:has(a[href*="/shorts/"]), ytm-video-with-context-renderer:has(a[href*="/shorts/"]), ytm-compact-video-renderer:has(a[href*="/shorts/"]), ytm-rich-item-renderer:has(a[href*="/shorts/"]), ytm-video-with-context-renderer:has([overlay-style="SHORTS"]), ytm-compact-video-renderer:has([overlay-style="SHORTS"]), ytm-pivot-bar-item-renderer:has(.pivot-shorts), ytm-pivot-bar-item-renderer:has([aria-label*="Shorts" i]) { display: none !important; } } ytmusic-nav-bar { background: #09090B !important; background-color: #09090B !important; height: 46px !important; min-height: 46px !important; padding-top: 0 !important; } ytm-mobile-topbar-renderer { height: 48px !important; min-height: 48px !important; padding-top: 0 !important; } ytm-mobile-topbar-renderer .mobile-topbar-header-content { display: flex !important; align-items: center !important; height: 48px !important; } html[dark] ytm-mobile-topbar-renderer { background: #09090B !important; background-color: #09090B !important; } html.melox-yt-watch ytm-mobile-topbar-renderer, html.melox-yt-watch #header-bar, html.melox-yt-watch header.mobile-topbar-header, html.melox-yt-watch ytm-header-bar { display: none !important; } html.melox-yt-watch body, html.melox-yt-watch ytm-app, html.melox-yt-watch ytm-app.sticky-player, html.melox-yt-watch #app, html.melox-yt-watch .page-container, html.melox-yt-watch ytm-watch, html.melox-yt-watch .watch-below-the-player, html.melox-yt-watch ytm-single-column-watch-next-results-renderer, html.melox-yt-watch ytm-slim-video-metadata-section-renderer { padding-top: 0px !important; } html.melox-yt-watch #player-container-id, html.melox-yt-watch .player-container.sticky-player { top: 0px !important; margin-top: 0px !important; z-index: 30 !important; } html.melox-yt-watch ytm-related-chip-cloud-renderer, html.melox-yt-watch ytm-watch ytm-feed-filter-chip-bar-renderer { position: static !important; top: auto !important; } ytmusic-app-layout > #nav-bar-background { background: #09090B !important; } ytmusic-app, ytmusic-app-layout { pointer-events: auto !important; }';
                   document.head.appendChild(st);
                 }
                 function hideYouTubeShorts() {
