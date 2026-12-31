@@ -129,7 +129,7 @@ class BrowserActivity : AppCompatActivity() {
         private const val REQ_NOTIF = 101
     }
 
-    inner class MediaBridge {
+    inner class MediaBridge(private val ownerTabId: Int = -1) {
         @JavascriptInterface
         fun onMediaStateChanged(
             isPlaying: Boolean,
@@ -140,11 +140,26 @@ class BrowserActivity : AppCompatActivity() {
             positionMs: Long
         ) {
             runOnUiThread {
-                if (tabs.isNotEmpty() && (activeTab.modeHomeUrl == HOME_URL || activeTab.modeHomeUrl == YOUTUBE_URL || activeTab.modeHomeUrl == SPOTIFY_URL || activeTab.url.contains("youtube.com") || activeTab.url.contains("spotify.com"))) {
-                    if (isPlaying) {
-                        pauseOtherMediaTabs(activeTab)
+                val sourceTab = when {
+                    ownerTabId != -1 && ytMiniTab?.id == ownerTabId -> ytMiniTab
+                    ownerTabId != -1 -> tabs.firstOrNull { it.id == ownerTabId }
+                    tabs.isNotEmpty() -> activeTab
+                    else -> null
+                }
+                if (sourceTab != null) {
+                    val isRealYtWatch = sourceTab.url.contains("/watch") || sourceTab.url.contains("/shorts/")
+                    val isYtHomeOnly = sourceTab.modeHomeUrl == YOUTUBE_URL && !isRealYtWatch && sourceTab !== ytMiniTab
+                    if (isPlaying && isYtHomeOnly && lastMediaTab != null && lastMediaTab !== sourceTab) {
+                        return@runOnUiThread
                     }
-                    lastMediaTab = activeTab
+                    if (isPlaying) {
+                        pauseOtherMediaTabs(sourceTab)
+                        lastMediaTab = sourceTab
+                    } else if (lastMediaTab == null || (lastMediaTab !== ytMiniTab && !tabs.contains(lastMediaTab))) {
+                        lastMediaTab = sourceTab
+                    } else if (sourceTab !== lastMediaTab && homePillIsPlaying) {
+                        return@runOnUiThread
+                    }
                 }
                 updateHomeLivePill(isPlaying, title, artworkUrl)
                 val intent = Intent(this@BrowserActivity, PlaybackService::class.java).apply {
@@ -281,11 +296,7 @@ class BrowserActivity : AppCompatActivity() {
         if (restored) {
             homeChooserContainer.visibility = View.VISIBLE
             toolbar.visibility = View.GONE
-            val browserTabCount = tabs.count { it.modeHomeUrl == null && it.url.isNotBlank() }
-            if (browserTabCount > 0) {
-                btnHomeOpenTabs.text = "Open Tabs ($browserTabCount)"
-                btnHomeOpenTabs.visibility = View.VISIBLE
-            }
+            btnHomeOpenTabs.visibility = View.GONE
         }
 
         PlaybackService.onCommandFromNotification = { cmd ->
@@ -623,7 +634,8 @@ class BrowserActivity : AppCompatActivity() {
                     tabSwitcherOverlay.visibility = View.GONE
                 } else if (homeChooserContainer.visibility != View.VISIBLE) {
                     val modeHome = activeTab.modeHomeUrl
-                    if (modeHome != null) {
+                    val isBuiltInMediaMode = modeHome == HOME_URL || modeHome == SPOTIFY_URL || modeHome == YOUTUBE_URL
+                    if (isBuiltInMediaMode) {
                         val cur = webView.url?.let { Uri.parse(it) }
                         val isAtHome = cur != null &&
                             (cur.path.isNullOrEmpty() || cur.path == "/") &&
@@ -735,12 +747,26 @@ class BrowserActivity : AppCompatActivity() {
             openFromHome(SPOTIFY_URL, showToolbar = false, modeHomeUrl = SPOTIFY_URL)
         }
         findViewById<View>(R.id.cardNewTab).setOnClickListener {
-            if (activeTab.url.isNotBlank() || activeTab.modeHomeUrl != null) {
-                openNewTab(isPrivate = false)
-            } else {
-                openNewTabStartPage(isPrivate = false)
+            showAddHomeShortcutDialog()
+        }
+        findViewById<View>(R.id.btnHomeBrowser).setOnClickListener {
+            val browserTabs = tabs.filter { it.modeHomeUrl == null && !it.isPrivate }
+            when {
+                browserTabs.size > 1 -> {
+                    homeChooserContainer.visibility = View.GONE
+                    toolbar.visibility = View.VISIBLE
+                    showTabSwitcher()
+                }
+                browserTabs.size == 1 -> {
+                    switchToTab(tabs.indexOf(browserTabs[0]))
+                    if (activeTab.url.isBlank()) {
+                        openNewTabStartPage(isPrivate = false)
+                    }
+                }
+                else -> openNewTab(isPrivate = false)
             }
         }
+        renderHomeCustomShortcuts()
 
         checkForAppUpdate()
         rootLayout.postDelayed({ DonationDialogHelper.maybeShow(this) }, 2500L)
@@ -1437,7 +1463,7 @@ class BrowserActivity : AppCompatActivity() {
             })();
         """.trimIndent()
         for (t in tabs) {
-            if (t !== exceptTab && (t.modeHomeUrl == HOME_URL || t.modeHomeUrl == YOUTUBE_URL || t.modeHomeUrl == SPOTIFY_URL || t.url.contains("youtube.com") || t.url.contains("spotify.com"))) {
+            if (t !== exceptTab) {
                 try { t.webView.evaluateJavascript(pauseJs, null) } catch (_: Exception) {}
             }
         }
@@ -1455,27 +1481,31 @@ class BrowserActivity : AppCompatActivity() {
         val host = homeChooserContainer as? FrameLayout ?: return
         val dp = resources.displayMetrics.density
         val wrap = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER_HORIZONTAL
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
             visibility = View.GONE
             elevation = 10 * dp
         }
         val pill = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding((10 * dp).toInt(), (9 * dp).toInt(), (10 * dp).toInt(), (9 * dp).toInt())
+            setPadding((8 * dp).toInt(), (7 * dp).toInt(), (8 * dp).toInt(), (7 * dp).toInt())
             background = android.graphics.drawable.GradientDrawable().apply {
-                cornerRadius = 999 * dp
-                colors = intArrayOf(Color.parseColor("#F22B2840"), Color.parseColor("#F2171625"))
+                cornerRadius = 22 * dp
+                colors = intArrayOf(Color.parseColor("#F5121815"), Color.parseColor("#F50B0E0D"))
                 orientation = android.graphics.drawable.GradientDrawable.Orientation.LEFT_RIGHT
-                setStroke((1 * dp).toInt(), Color.parseColor("#44FFFFFF"))
+                setStroke((1 * dp).toInt(), Color.parseColor("#4410B981"))
             }
             setOnClickListener {
-                val target = (lastMediaTab?.takeIf { tabs.contains(it) })
-                    ?: tabs.firstOrNull {
+                val lm = lastMediaTab
+                val target = when {
+                    lm != null && tabs.contains(lm) -> lm
+                    lm != null && lm === ytMiniTab -> tabs.firstOrNull { it.modeHomeUrl == YOUTUBE_URL }
+                    else -> tabs.firstOrNull {
                         it.modeHomeUrl == HOME_URL || it.modeHomeUrl == YOUTUBE_URL || it.modeHomeUrl == SPOTIFY_URL ||
                             it.url.contains("youtube.com") || it.url.contains("spotify.com")
                     }
+                }
                 if (target != null) {
                     homeChooserContainer.visibility = View.GONE
                     tabSwitcherOverlay.visibility = View.GONE
@@ -1498,8 +1528,8 @@ class BrowserActivity : AppCompatActivity() {
                     outline.setRoundRect(0, 0, view.width, view.height, 14 * dp)
                 }
             }
-            layoutParams = LinearLayout.LayoutParams((50 * dp).toInt(), (50 * dp).toInt()).apply {
-                marginEnd = (12 * dp).toInt()
+            layoutParams = LinearLayout.LayoutParams((42 * dp).toInt(), (42 * dp).toInt()).apply {
+                marginEnd = (10 * dp).toInt()
             }
         }
         val textCol = LinearLayout(this).apply {
@@ -1528,15 +1558,14 @@ class BrowserActivity : AppCompatActivity() {
 
         val playBtn = TextView(this).apply {
             text = "❚❚"
-            setTextColor(Color.WHITE)
+            setTextColor(Color.parseColor("#04150E"))
             textSize = 15f
             gravity = Gravity.CENTER
             background = android.graphics.drawable.GradientDrawable().apply {
                 shape = android.graphics.drawable.GradientDrawable.OVAL
-                setColor(Color.parseColor("#38FFFFFF"))
-                setStroke((1 * dp).toInt(), Color.parseColor("#44FFFFFF"))
+                setColor(Color.parseColor("#10B981"))
             }
-            layoutParams = LinearLayout.LayoutParams((44 * dp).toInt(), (44 * dp).toInt())
+            layoutParams = LinearLayout.LayoutParams((38 * dp).toInt(), (38 * dp).toInt())
             setOnClickListener {
                 val cmd = if (homePillIsPlaying) "pause" else "play"
                 homePillIsPlaying = !homePillIsPlaying
@@ -1545,6 +1574,12 @@ class BrowserActivity : AppCompatActivity() {
                     animate().scaleX(1f).scaleY(1f).setDuration(120L).start()
                 }.start()
                 PlaybackService.onCommandFromNotification?.invoke(cmd)
+                val target = (lastMediaTab?.takeIf { tabs.contains(it) })
+                    ?: tabs.firstOrNull {
+                        it.modeHomeUrl == HOME_URL || it.modeHomeUrl == YOUTUBE_URL || it.modeHomeUrl == SPOTIFY_URL ||
+                            it.url.contains("youtube.com") || it.url.contains("spotify.com")
+                    }
+                val targetWv = if (target?.modeHomeUrl == YOUTUBE_URL && ytMiniTab != null) ytMiniTab!!.webView else target?.webView
                 if (cmd == "pause") {
                     for (t in tabs) {
                         if (t.modeHomeUrl == HOME_URL || t.modeHomeUrl == YOUTUBE_URL || t.modeHomeUrl == SPOTIFY_URL || t.url.contains("youtube.com") || t.url.contains("spotify.com")) {
@@ -1560,6 +1595,11 @@ class BrowserActivity : AppCompatActivity() {
                         "(function(){var mp=document.getElementById('movie_player');if(mp&&mp.pauseVideo)try{mp.pauseVideo();}catch(_){}document.querySelectorAll('audio,video').forEach(function(m){try{if(!m.paused)m.pause();}catch(_){}});})();",
                         null
                     )
+                } else {
+                    targetWv?.evaluateJavascript(
+                        "(function(){var sp=document.querySelector('[data-testid=\"control-button-playpause\"]');if(sp&&/play/i.test(sp.getAttribute('aria-label')||'')){sp.click();return;}var ytm=document.querySelector('#play-pause-button');if(ytm&&/play/i.test(ytm.getAttribute('aria-label')||ytm.title||'')){ytm.click();return;}var mp=document.getElementById('movie_player');if(mp&&mp.playVideo){try{mp.playVideo();}catch(_){}}if(window.__meloxActiveMediaEl){try{window.__meloxActiveMediaEl.play();}catch(_){}}document.querySelectorAll('audio,video').forEach(function(m){try{if(m.paused)m.play();}catch(_){}});})();",
+                        null
+                    )
                 }
             }
         }
@@ -1567,48 +1607,43 @@ class BrowserActivity : AppCompatActivity() {
         pill.addView(textCol)
         pill.addView(playBtn)
 
-        val actionRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply {
-                topMargin = (10 * dp).toInt()
-            }
-        }
         val timerBtn = TextView(this).apply {
-            text = "⏱ Set Timer"
-            setTextColor(Color.parseColor("#E4E4E7"))
-            textSize = 13.5f
+            text = "⏱"
+            setTextColor(Color.parseColor("#10B981"))
+            textSize = 15f
+            gravity = Gravity.CENTER
             setTypeface(typeface, android.graphics.Typeface.BOLD)
-            setPadding((18 * dp).toInt(), (9 * dp).toInt(), (18 * dp).toInt(), (9 * dp).toInt())
             background = android.graphics.drawable.GradientDrawable().apply {
-                cornerRadius = 999 * dp
-                setColor(Color.parseColor("#CC1D1C2B"))
-                setStroke((1 * dp).toInt(), Color.parseColor("#2AFFFFFF"))
+                cornerRadius = 18 * dp
+                setColor(Color.parseColor("#E6111B16"))
+                setStroke((1 * dp).toInt(), Color.parseColor("#4410B981"))
             }
             layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
+                (48 * dp).toInt(),
+                (56 * dp).toInt()
             ).apply {
-                marginEnd = (12 * dp).toInt()
+                marginStart = (8 * dp).toInt()
+                marginEnd = (6 * dp).toInt()
             }
             setOnClickListener {
                 showWheelSleepTimerDialog()
             }
         }
         val removeBtn = TextView(this).apply {
-            text = "✕ Remove"
+            text = "✕"
             setTextColor(Color.parseColor("#FCA5A5"))
-            textSize = 13.5f
+            textSize = 15f
+            gravity = Gravity.CENTER
             setTypeface(typeface, android.graphics.Typeface.BOLD)
-            setPadding((18 * dp).toInt(), (9 * dp).toInt(), (18 * dp).toInt(), (9 * dp).toInt())
             background = android.graphics.drawable.GradientDrawable().apply {
-                cornerRadius = 999 * dp
+                cornerRadius = 18 * dp
                 setColor(Color.parseColor("#CC28171C"))
                 setStroke((1 * dp).toInt(), Color.parseColor("#38FCA5A5"))
             }
+            layoutParams = LinearLayout.LayoutParams(
+                (48 * dp).toInt(),
+                (56 * dp).toInt()
+            )
             setOnClickListener {
                 cancelSleepTimer()
                 stopAllMediaPlaybackByTimer()
@@ -1624,14 +1659,14 @@ class BrowserActivity : AppCompatActivity() {
                 homePillContainer?.visibility = View.GONE
             }
         }
-        actionRow.addView(timerBtn)
-        actionRow.addView(removeBtn)
 
         wrap.addView(pill, LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT,
-            ViewGroup.LayoutParams.WRAP_CONTENT
+            0,
+            (56 * dp).toInt(),
+            1f
         ))
-        wrap.addView(actionRow)
+        wrap.addView(timerBtn)
+        wrap.addView(removeBtn)
 
         val lp = FrameLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT,
@@ -1639,8 +1674,8 @@ class BrowserActivity : AppCompatActivity() {
         ).apply {
             gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
             topMargin = (20 * dp).toInt()
-            marginStart = (18 * dp).toInt()
-            marginEnd = (18 * dp).toInt()
+            marginStart = (14 * dp).toInt()
+            marginEnd = (14 * dp).toInt()
         }
         host.addView(wrap, lp)
 
@@ -1656,12 +1691,12 @@ class BrowserActivity : AppCompatActivity() {
         val dp = resources.displayMetrics.density
         val pad = (22 * dp).toInt()
         val tone = try {
-            android.media.ToneGenerator(android.media.AudioManager.STREAM_SYSTEM, 38)
+            android.media.ToneGenerator(android.media.AudioManager.STREAM_MUSIC, 65)
         } catch (_: Throwable) { null }
 
         fun playScrollTick(v: View) {
             try { v.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK) } catch (_: Throwable) {}
-            try { tone?.startTone(android.media.ToneGenerator.TONE_PROP_BEEP, 14) } catch (_: Throwable) {}
+            try { tone?.startTone(android.media.ToneGenerator.TONE_PROP_BEEP, 26) } catch (_: Throwable) {}
         }
 
         val currentRem = if (sleepTimerEndAtMs > System.currentTimeMillis()) {
@@ -1676,8 +1711,8 @@ class BrowserActivity : AppCompatActivity() {
             setPadding(pad, (14 * dp).toInt(), pad, (20 * dp).toInt())
             background = android.graphics.drawable.GradientDrawable().apply {
                 cornerRadius = 26 * dp
-                setColor(Color.parseColor("#13131E"))
-                setStroke((1 * dp).toInt(), Color.parseColor("#2E2C42"))
+                setColor(Color.parseColor("#0D1210"))
+                setStroke((1 * dp).toInt(), Color.parseColor("#2B4036"))
             }
             alpha = 0f
             translationY = 60 * dp
@@ -1725,8 +1760,8 @@ class BrowserActivity : AppCompatActivity() {
             setPadding((14 * dp).toInt(), (8 * dp).toInt(), (14 * dp).toInt(), (8 * dp).toInt())
             background = android.graphics.drawable.GradientDrawable().apply {
                 cornerRadius = 20 * dp
-                setColor(Color.parseColor("#1A1A28"))
-                setStroke((1 * dp).toInt(), Color.parseColor("#2E2C42"))
+                setColor(Color.parseColor("#131A17"))
+                setStroke((1 * dp).toInt(), Color.parseColor("#2B4036"))
             }
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
@@ -1799,45 +1834,6 @@ class BrowserActivity : AppCompatActivity() {
         wheelWrap.addView(colon)
         wheelWrap.addView(minPicker)
         root.addView(wheelWrap)
-
-        val presetRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply {
-                bottomMargin = (14 * dp).toInt()
-            }
-        }
-        listOf(15 to "15m", 30 to "30m", 45 to "45m", 60 to "1h").forEach { (mins, lbl) ->
-            val chip = TextView(this).apply {
-                text = lbl
-                textSize = 12.5f
-                setTextColor(Color.parseColor("#D4D4D8"))
-                setTypeface(typeface, android.graphics.Typeface.BOLD)
-                setPadding((14 * dp).toInt(), (7 * dp).toInt(), (14 * dp).toInt(), (7 * dp).toInt())
-                background = android.graphics.drawable.GradientDrawable().apply {
-                    cornerRadius = 999 * dp
-                    setColor(Color.parseColor("#202030"))
-                    setStroke((1 * dp).toInt(), Color.parseColor("#323246"))
-                }
-                layoutParams = LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT,
-                    ViewGroup.LayoutParams.WRAP_CONTENT
-                ).apply {
-                    marginEnd = (8 * dp).toInt()
-                }
-                setOnClickListener {
-                    playScrollTick(this)
-                    hrPicker.value = mins / 60
-                    minPicker.value = mins % 60
-                    updateReadout()
-                }
-            }
-            presetRow.addView(chip)
-        }
-        root.addView(presetRow)
 
         val dialog = AlertDialog.Builder(this)
             .setView(root)
@@ -1927,11 +1923,13 @@ class BrowserActivity : AppCompatActivity() {
         val rem = sleepTimerEndAtMs - System.currentTimeMillis()
         if (rem > 0L) {
             val mins = maxOf(1, ((rem + 59_999L) / 60_000L).toInt())
-            btn.text = "⏱ ${mins}m"
+            btn.text = "${mins}m"
+            btn.textSize = 12.5f
             btn.setTextColor(Color.parseColor("#10B981"))
         } else {
-            btn.text = "⏱ Set Timer"
-            btn.setTextColor(Color.parseColor("#E4E4E7"))
+            btn.text = "⏱"
+            btn.textSize = 15f
+            btn.setTextColor(Color.parseColor("#10B981"))
         }
     }
 
@@ -2346,6 +2344,407 @@ class BrowserActivity : AppCompatActivity() {
         updateTabBadge()
     }
 
+    private fun renderHomeCustomShortcuts() {
+        val scroll = findViewById<android.widget.HorizontalScrollView>(R.id.homeCustomShortcutsScroll) ?: return
+        val row = findViewById<LinearLayout>(R.id.homeCustomShortcutsRow) ?: return
+        row.removeAllViews()
+        val prefs = getSharedPreferences("melox_home_shortcuts", MODE_PRIVATE)
+        val raw = prefs.getString("items", "[]") ?: "[]"
+        val arr = try { JSONArray(raw) } catch (_: Exception) { JSONArray() }
+        if (arr.length() == 0) {
+            scroll.visibility = View.GONE
+            return
+        }
+        scroll.visibility = View.VISIBLE
+        val dp = resources.displayMetrics.density
+        for (i in 0 until arr.length()) {
+            val obj = arr.optJSONObject(i) ?: continue
+            val sUrl = obj.optString("url").trim()
+            if (sUrl.isEmpty()) continue
+            val sName = obj.optString("name").trim().ifEmpty {
+                sUrl.removePrefix("https://").removePrefix("http://").removePrefix("www.").substringBefore("/")
+            }
+            val host = try { Uri.parse(sUrl).host ?: "" } catch (_: Exception) { "" }
+            val letter = sName.firstOrNull()?.uppercaseChar()?.toString() ?: "★"
+
+            val item = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER
+                setPadding((8 * dp).toInt(), (4 * dp).toInt(), (8 * dp).toInt(), (4 * dp).toInt())
+                setOnClickListener {
+                    openFromHome(sUrl, showToolbar = false, modeHomeUrl = sUrl)
+                }
+                setOnLongClickListener {
+                    showShortcutOptionsSheet(sName, sUrl)
+                    true
+                }
+            }
+            val circleWrap = FrameLayout(this).apply {
+                background = android.graphics.drawable.GradientDrawable().apply {
+                    shape = android.graphics.drawable.GradientDrawable.OVAL
+                    setColor(Color.parseColor("#18181B"))
+                    setStroke((1 * dp).toInt(), Color.parseColor("#27272A"))
+                }
+                layoutParams = LinearLayout.LayoutParams((60 * dp).toInt(), (60 * dp).toInt())
+            }
+            val letterTv = TextView(this).apply {
+                text = letter
+                textSize = 20f
+                setTextColor(Color.parseColor("#10B981"))
+                gravity = Gravity.CENTER
+                setTypeface(typeface, android.graphics.Typeface.BOLD)
+            }
+            val logoIv = ImageView(this).apply {
+                scaleType = ImageView.ScaleType.CENTER_CROP
+                setPadding((8 * dp).toInt(), (8 * dp).toInt(), (8 * dp).toInt(), (8 * dp).toInt())
+                clipToOutline = true
+                outlineProvider = object : android.view.ViewOutlineProvider() {
+                    override fun getOutline(view: View, outline: android.graphics.Outline) {
+                        outline.setOval(
+                            (8 * dp).toInt(),
+                            (8 * dp).toInt(),
+                            view.width - (8 * dp).toInt(),
+                            view.height - (8 * dp).toInt()
+                        )
+                    }
+                }
+                visibility = View.GONE
+            }
+            circleWrap.addView(letterTv, FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+            ))
+            circleWrap.addView(logoIv, FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+            ))
+            val lbl = TextView(this).apply {
+                text = sName
+                textSize = 11.5f
+                maxLines = 1
+                ellipsize = android.text.TextUtils.TruncateAt.END
+                setTextColor(Color.parseColor("#F4F4F5"))
+                gravity = Gravity.CENTER
+                setTypeface(typeface, android.graphics.Typeface.BOLD)
+                layoutParams = LinearLayout.LayoutParams((72 * dp).toInt(), ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                    topMargin = (8 * dp).toInt()
+                }
+            }
+            item.addView(circleWrap)
+            item.addView(lbl)
+            row.addView(item)
+
+            if (host.isNotBlank()) {
+                val encHost = URLEncoder.encode(host, "UTF-8")
+                val candidates = listOf(
+                    "https://$host/apple-touch-icon.png",
+                    "https://www.google.com/s2/favicons?domain=$encHost&sz=256",
+                    "https://icon.horse/icon/$encHost",
+                    "https://icons.duckduckgo.com/ip3/$encHost.ico"
+                )
+                thread {
+                    var bestBmp: Bitmap? = null
+                    for (cand in candidates) {
+                        try {
+                            val conn = (URL(cand).openConnection() as HttpURLConnection).apply {
+                                connectTimeout = 4500
+                                readTimeout = 4500
+                                instanceFollowRedirects = true
+                                setRequestProperty("User-Agent", "Mozilla/5.0")
+                            }
+                            if (conn.responseCode in 200..299) {
+                                conn.inputStream.use { stream ->
+                                    val bmp = BitmapFactory.decodeStream(stream)
+                                    if (bmp != null) {
+                                        if (bestBmp == null || (bmp.width * bmp.height) > (bestBmp!!.width * bestBmp!!.height)) {
+                                            bestBmp = bmp
+                                        }
+                                    }
+                                }
+                            }
+                            val b = bestBmp
+                            if (b != null && b.width >= 96 && b.height >= 96) break
+                        } catch (_: Exception) {}
+                    }
+                    val finalBmp = bestBmp
+                    if (finalBmp != null && finalBmp.width >= 16) {
+                        runOnUiThread {
+                            logoIv.setImageBitmap(finalBmp)
+                            logoIv.visibility = View.VISIBLE
+                            letterTv.visibility = View.GONE
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private fun showShortcutOptionsSheet(existingName: String, existingUrl: String) {
+        val dp = resources.displayMetrics.density
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding((20 * dp).toInt(), (14 * dp).toInt(), (20 * dp).toInt(), (18 * dp).toInt())
+            background = android.graphics.drawable.GradientDrawable().apply {
+                cornerRadius = 24 * dp
+                setColor(Color.parseColor("#0D1210"))
+                setStroke((1 * dp).toInt(), Color.parseColor("#2B4036"))
+            }
+            alpha = 0f
+            translationY = 48 * dp
+        }
+        val handle = View(this).apply {
+            background = android.graphics.drawable.GradientDrawable().apply {
+                cornerRadius = 3 * dp
+                setColor(Color.parseColor("#3A4D44"))
+            }
+            layoutParams = LinearLayout.LayoutParams((36 * dp).toInt(), (4 * dp).toInt()).apply {
+                gravity = Gravity.CENTER_HORIZONTAL
+                bottomMargin = (14 * dp).toInt()
+            }
+        }
+        val titleTv = TextView(this).apply {
+            text = existingName
+            setTextColor(Color.WHITE)
+            textSize = 17.5f
+            setTypeface(typeface, android.graphics.Typeface.BOLD)
+            maxLines = 1
+            ellipsize = android.text.TextUtils.TruncateAt.END
+        }
+        val urlTv = TextView(this).apply {
+            text = existingUrl.removePrefix("https://").removePrefix("http://")
+            setTextColor(Color.parseColor("#71717A"))
+            textSize = 12f
+            maxLines = 1
+            ellipsize = android.text.TextUtils.TruncateAt.END
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply {
+                topMargin = (2 * dp).toInt()
+                bottomMargin = (16 * dp).toInt()
+            }
+        }
+        val dlg = AlertDialog.Builder(this)
+            .setView(root)
+            .setCancelable(true)
+            .create()
+        dlg.window?.apply {
+            setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+            setGravity(Gravity.BOTTOM)
+            attributes = attributes.apply { y = (16 * dp).toInt() }
+        }
+        val editBtn = TextView(this).apply {
+            text = "✎   Edit Shortcut"
+            setTextColor(Color.parseColor("#10B981"))
+            textSize = 14.5f
+            gravity = Gravity.CENTER
+            setTypeface(typeface, android.graphics.Typeface.BOLD)
+            background = android.graphics.drawable.GradientDrawable().apply {
+                cornerRadius = 14 * dp
+                setColor(Color.parseColor("#13201A"))
+                setStroke((1 * dp).toInt(), Color.parseColor("#4410B981"))
+            }
+            setPadding(0, (13 * dp).toInt(), 0, (13 * dp).toInt())
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = (9 * dp).toInt() }
+            setOnClickListener {
+                dlg.dismiss()
+                showAddHomeShortcutDialog(existingName, existingUrl)
+            }
+        }
+        val removeBtn = TextView(this).apply {
+            text = "✕   Remove from Home"
+            setTextColor(Color.parseColor("#FCA5A5"))
+            textSize = 14.5f
+            gravity = Gravity.CENTER
+            setTypeface(typeface, android.graphics.Typeface.BOLD)
+            background = android.graphics.drawable.GradientDrawable().apply {
+                cornerRadius = 14 * dp
+                setColor(Color.parseColor("#241418"))
+                setStroke((1 * dp).toInt(), Color.parseColor("#3DFCA5A5"))
+            }
+            setPadding(0, (13 * dp).toInt(), 0, (13 * dp).toInt())
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = (8 * dp).toInt() }
+            setOnClickListener {
+                dlg.dismiss()
+                val prefs = getSharedPreferences("melox_home_shortcuts", MODE_PRIVATE)
+                val curArr = try {
+                    JSONArray(prefs.getString("items", "[]") ?: "[]")
+                } catch (_: Exception) { JSONArray() }
+                val next = JSONArray()
+                for (j in 0 until curArr.length()) {
+                    val o = curArr.optJSONObject(j) ?: continue
+                    if (o.optString("url") != existingUrl) next.put(o)
+                }
+                prefs.edit().putString("items", next.toString()).apply()
+                renderHomeCustomShortcuts()
+            }
+        }
+        val cancelBtn = TextView(this).apply {
+            text = "Cancel"
+            setTextColor(Color.parseColor("#A1A1AA"))
+            textSize = 13.5f
+            gravity = Gravity.CENTER
+            setTypeface(typeface, android.graphics.Typeface.BOLD)
+            setPadding(0, (10 * dp).toInt(), 0, (6 * dp).toInt())
+            setOnClickListener { dlg.dismiss() }
+        }
+        root.addView(handle)
+        root.addView(titleTv)
+        root.addView(urlTv)
+        root.addView(editBtn)
+        root.addView(removeBtn)
+        root.addView(cancelBtn)
+        dlg.show()
+        root.animate().alpha(1f).translationY(0f).setDuration(220L).start()
+    }
+
+    private fun showAddHomeShortcutDialog(initialName: String = "", initialUrl: String = "") {
+        val dp = resources.displayMetrics.density
+        val dlg = android.app.Dialog(this).apply {
+            requestWindowFeature(android.view.Window.FEATURE_NO_TITLE)
+            window?.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+        }
+        val card = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding((20 * dp).toInt(), (20 * dp).toInt(), (20 * dp).toInt(), (18 * dp).toInt())
+            background = android.graphics.drawable.GradientDrawable().apply {
+                cornerRadius = 22 * dp
+                setColor(Color.parseColor("#0D1210"))
+                setStroke((1 * dp).toInt(), Color.parseColor("#2B4036"))
+            }
+        }
+        val isEditing = initialUrl.isNotEmpty()
+        val heading = TextView(this).apply {
+            text = if (isEditing) "Edit Shortcut" else "Add to Home"
+            setTextColor(Color.WHITE)
+            textSize = 18f
+            setTypeface(typeface, android.graphics.Typeface.BOLD)
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = (14 * dp).toInt() }
+        }
+        fun themedInput(hintText: String): EditText = EditText(this).apply {
+            hint = hintText
+            setHintTextColor(Color.parseColor("#71717A"))
+            setTextColor(Color.WHITE)
+            textSize = 14.5f
+            setSingleLine(true)
+            background = android.graphics.drawable.GradientDrawable().apply {
+                cornerRadius = 12 * dp
+                setColor(Color.parseColor("#131A17"))
+                setStroke((1 * dp).toInt(), Color.parseColor("#2B4036"))
+            }
+            setPadding((14 * dp).toInt(), (12 * dp).toInt(), (14 * dp).toInt(), (12 * dp).toInt())
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = (10 * dp).toInt() }
+        }
+        val nameInput = themedInput("Name (e.g. Instagram)").apply { setText(initialName) }
+        val urlInput = themedInput("Link / URL (e.g. instagram.com)").apply {
+            inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_URI
+            setText(initialUrl)
+        }
+        val btnRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = (6 * dp).toInt() }
+        }
+        val cancelBtn = TextView(this).apply {
+            text = "Cancel"
+            setTextColor(Color.parseColor("#D4D4D8"))
+            textSize = 14f
+            gravity = Gravity.CENTER
+            setTypeface(typeface, android.graphics.Typeface.BOLD)
+            background = android.graphics.drawable.GradientDrawable().apply {
+                cornerRadius = 12 * dp
+                setColor(Color.parseColor("#1A1F1D"))
+                setStroke((1 * dp).toInt(), Color.parseColor("#2E3834"))
+            }
+            setPadding(0, (11 * dp).toInt(), 0, (11 * dp).toInt())
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                marginEnd = (6 * dp).toInt()
+            }
+            setOnClickListener { dlg.dismiss() }
+        }
+        val saveBtn = TextView(this).apply {
+            text = "Save"
+            setTextColor(Color.parseColor("#04150E"))
+            textSize = 14f
+            gravity = Gravity.CENTER
+            setTypeface(typeface, android.graphics.Typeface.BOLD)
+            background = android.graphics.drawable.GradientDrawable().apply {
+                cornerRadius = 12 * dp
+                setColor(Color.parseColor("#10B981"))
+            }
+            setPadding(0, (11 * dp).toInt(), 0, (11 * dp).toInt())
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                marginStart = (6 * dp).toInt()
+            }
+            setOnClickListener {
+                val rawUrl = urlInput.text.toString().trim()
+                if (rawUrl.isEmpty()) {
+                    Toast.makeText(this@BrowserActivity, "Enter a link / URL", Toast.LENGTH_SHORT).show()
+                    return@setOnClickListener
+                }
+                val fullUrl = if (rawUrl.startsWith("http://") || rawUrl.startsWith("https://")) {
+                    rawUrl
+                } else {
+                    "https://$rawUrl"
+                }
+                val name = nameInput.text.toString().trim().ifEmpty {
+                    rawUrl.removePrefix("https://").removePrefix("http://").removePrefix("www.").substringBefore("/")
+                }
+                val prefs = getSharedPreferences("melox_home_shortcuts", MODE_PRIVATE)
+                val arr = try {
+                    JSONArray(prefs.getString("items", "[]") ?: "[]")
+                } catch (_: Exception) { JSONArray() }
+                val next = JSONArray()
+                next.put(JSONObject().apply {
+                    put("name", name)
+                    put("url", fullUrl)
+                })
+                for (i in 0 until arr.length()) {
+                    val o = arr.optJSONObject(i) ?: continue
+                    val u = o.optString("url")
+                    if (u != fullUrl && u != initialUrl) next.put(o)
+                }
+                prefs.edit().putString("items", next.toString()).apply()
+                dlg.dismiss()
+                renderHomeCustomShortcuts()
+            }
+        }
+        btnRow.addView(cancelBtn)
+        btnRow.addView(saveBtn)
+        card.addView(heading)
+        card.addView(nameInput)
+        card.addView(urlInput)
+        card.addView(btnRow)
+
+        val wrap = FrameLayout(this).apply {
+            setPadding((24 * dp).toInt(), 0, (24 * dp).toInt(), 0)
+            addView(card, FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ))
+        }
+        dlg.setContentView(wrap)
+        dlg.window?.setLayout(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.WRAP_CONTENT
+        )
+        dlg.show()
+    }
+
     private fun showHomeChooser() {
         if (tabs.isNotEmpty() && activeTab.isPrivate) {
             purgePrivateTabsOnExit()
@@ -2361,13 +2760,7 @@ class BrowserActivity : AppCompatActivity() {
         updateTimerButtonsUi()
         refreshHomePillTimerLabel()
         homePillContainer?.visibility = if (homePillTitle.isNotBlank()) View.VISIBLE else View.GONE
-        val browserTabCount = tabs.count { it.modeHomeUrl == null && it.url.isNotBlank() }
-        if (browserTabCount > 0) {
-            btnHomeOpenTabs.text = "Open Tabs ($browserTabCount)"
-            btnHomeOpenTabs.visibility = View.VISIBLE
-        } else {
-            btnHomeOpenTabs.visibility = View.GONE
-        }
+        btnHomeOpenTabs.visibility = View.GONE
     }
 
     private fun ensureYtBrowseTabPrewarmed(initialUrl: String = YOUTUBE_URL) {
@@ -2429,9 +2822,7 @@ class BrowserActivity : AppCompatActivity() {
         val wv = object : WebView(this) {
             override fun onWindowVisibilityChanged(visibility: Int) {
                 val t = tabRef
-                if (visibility != View.VISIBLE && t != null &&
-                    (t.modeHomeUrl == YOUTUBE_URL || t.modeHomeUrl == HOME_URL || t.modeHomeUrl == SPOTIFY_URL || t.url.contains("youtube.com") || t.url.contains("spotify.com"))
-                ) {
+                if (visibility != View.VISIBLE && t != null) {
                     super.onWindowVisibilityChanged(View.VISIBLE)
                 } else {
                     super.onWindowVisibilityChanged(visibility)
@@ -2464,7 +2855,7 @@ class BrowserActivity : AppCompatActivity() {
             setAcceptCookie(!isPrivate)
             setAcceptThirdPartyCookies(wv, !isPrivate)
         }
-        wv.addJavascriptInterface(MediaBridge(), "MeloxMedia")
+        wv.addJavascriptInterface(MediaBridge(tab.id), "MeloxMedia")
 
         wv.setDownloadListener { url, userAgent, contentDisposition, mimeType, _ ->
             enqueueDownload(url, userAgent, contentDisposition, mimeType)
@@ -2783,7 +3174,7 @@ class BrowserActivity : AppCompatActivity() {
 
             override fun onProgressChanged(view: WebView?, newProgress: Int) {
                 if (tab != activeTab) return
-                val isMediaSpa = tab.modeHomeUrl == SPOTIFY_URL || tab.modeHomeUrl == HOME_URL || tab.modeHomeUrl == YOUTUBE_URL
+                val isMediaSpa = tab.modeHomeUrl != null
                 if (isMediaSpa) {
                     progressBar.visibility = View.GONE
                     if (newProgress >= 100) tab.hasLoadedOnce = true
