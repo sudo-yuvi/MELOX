@@ -158,12 +158,14 @@ class BrowserActivity : AppCompatActivity() {
                         return@runOnUiThread
                     }
                     val isRealYtWatch = sourceTab.url.contains("/watch") || sourceTab.url.contains("/shorts/")
-                    val isYtHomeOnly = sourceTab.modeHomeUrl == YOUTUBE_URL && !isRealYtWatch && sourceTab !== ytMiniTab
-                    if (isYtHomeOnly && sourceTab !== lastMediaTab) {
+                    if (sourceTab.modeHomeUrl == YOUTUBE_URL && !isRealYtWatch && sourceTab !== ytMiniTab && !isPlaying) {
                         return@runOnUiThread
                     }
                     if (isPlaying) {
                         val shouldPauseOthers = sourceTab !== lastMediaTab || !homePillIsPlaying
+                        if (sourceTab !== ytMiniTab && sourceTab.modeHomeUrl != YOUTUBE_URL && ytMiniTab != null) {
+                            closeYtMiniPlayer()
+                        }
                         lastMediaTab = sourceTab
                         if (shouldPauseOthers) {
                             pauseOtherMediaTabs(sourceTab)
@@ -247,19 +249,22 @@ class BrowserActivity : AppCompatActivity() {
         }
 
         @JavascriptInterface
+        fun getFavoritesJson(): String {
+            val prefs = getSharedPreferences("melox_bookmarks", MODE_PRIVATE)
+            return prefs.getString("items", "[]") ?: "[]"
+        }
+
+        @JavascriptInterface
+        fun favoriteOptions(url: String, title: String) {
+            runOnUiThread {
+                showFavoriteOptionsSheet(url, title)
+            }
+        }
+
+        @JavascriptInterface
         fun removeFavorite(url: String, title: String) {
             runOnUiThread {
-                AlertDialog.Builder(this@BrowserActivity)
-                    .setTitle("Remove Favorite")
-                    .setMessage("Remove \"$title\"?")
-                    .setPositiveButton("Remove") { _, _ ->
-                        removeBookmarkByUrl(url)
-                        if (activeTab.url == "https://melox.local/" || activeTab.url.isBlank()) {
-                            openNewTabStartPage(activeTab.isPrivate)
-                        }
-                    }
-                    .setNegativeButton("Cancel", null)
-                    .show()
+                showFavoriteOptionsSheet(url, title)
             }
         }
     }
@@ -587,6 +592,13 @@ class BrowserActivity : AppCompatActivity() {
                     else -> ""
                 }
                 if (js.isNotEmpty() && tabs.isNotEmpty()) {
+                    if (cmd == "pause" || cmd == "stop") {
+                        homePillIsPlaying = false
+                        homePillPlayBtn?.text = "▶"
+                    } else if (cmd == "play") {
+                        homePillIsPlaying = true
+                        homePillPlayBtn?.text = "❚❚"
+                    }
                     val savedTab = lastMediaTab?.takeIf { tabs.contains(it) || it == ytMiniTab }
                     val targetWv = ytMiniTab?.takeIf {
                         savedTab == null || savedTab == ytMiniTab || savedTab.modeHomeUrl == YOUTUBE_URL
@@ -596,6 +608,14 @@ class BrowserActivity : AppCompatActivity() {
                         tabs.firstOrNull {
                             it.modeHomeUrl == HOME_URL || it.modeHomeUrl == YOUTUBE_URL || it.modeHomeUrl == SPOTIFY_URL || it.url.contains("youtube.com") || it.url.contains("spotify.com")
                         }?.webView ?: webView
+                    }
+                    if (cmd == "pause" || cmd == "stop") {
+                        val unlockPause = "(function(){window.__meloxWasPlaying=false;window.__meloxUserPaused=true;window.__meloxLastPauseAt=Date.now();window.__meloxAllowMiniPause=true;window.__meloxMiniLock=false;if(window.__meloxBgTimers){window.__meloxBgTimers.forEach(function(id){try{clearTimeout(id);}catch(_){}});window.__meloxBgTimers=[];}})();"
+                        for (t in (tabs + listOfNotNull(ytMiniTab)).distinct()) {
+                            try { t.webView.evaluateJavascript(unlockPause, null) } catch (_: Exception) {}
+                        }
+                    } else if (cmd == "play") {
+                        targetWv.evaluateJavascript("(function(){window.__meloxUserPaused=false;window.__meloxLastPauseAt=0;})();", null)
                     }
                     targetWv.evaluateJavascript(js, null)
                 }
@@ -671,47 +691,109 @@ class BrowserActivity : AppCompatActivity() {
                                   var playerPage = document.querySelector('ytmusic-player-page');
                                   var appLayout = document.querySelector('ytmusic-app-layout');
                                   var ppCs = playerPage ? window.getComputedStyle(playerPage) : null;
-                                  var collapseEl = document.querySelector('ytmusic-player-page .collapse-button button, ytmusic-player-page .collapse-button, ytmusic-player-page [aria-label*="Collapse" i], ytmusic-player-page [aria-label*="Minimize" i]');
-                                  var ceRect = collapseEl ? collapseEl.getBoundingClientRect() : null;
                                   var ppR = playerPage ? playerPage.getBoundingClientRect() : null;
                                   var ppVis = ppCs && ppCs.display !== 'none' && ppCs.visibility !== 'hidden' && parseFloat(ppCs.opacity || '1') > 0.1 && ppCs.pointerEvents !== 'none';
+                                  var topMid = document.elementFromPoint(window.innerWidth * 0.5, 28);
+                                  var navBarOnTop = !!(topMid && topMid.closest && topMid.closest('ytmusic-nav-bar, ytm-mobile-topbar-renderer'));
+                                  var layoutSaysOpen = !!(appLayout && (
+                                    appLayout.hasAttribute('player-page-open_') ||
+                                    appLayout.hasAttribute('player-page-open') ||
+                                    appLayout.hasAttribute('player-fullscreened_') ||
+                                    appLayout.hasAttribute('player-fullscreened')
+                                  ));
                                   var isVisFullscreen = !!(ppVis && ppR && ppR.height > window.innerHeight * 0.55 && ppR.width > window.innerWidth * 0.7 && ppR.top >= -20 && ppR.top < 120 && ppR.left >= -20);
-                                  var hasVisCollapse = !!(ppVis && ceRect && ceRect.width > 0 && ceRect.height > 0 && ceRect.top >= 0 && ceRect.top < 130 && ceRect.left >= 0 && ceRect.left < 120 && ceRect.bottom > 0);
-                                  var isPlayerOpen = isVisFullscreen || hasVisCollapse;
+                                  var hasPlayerTabsVisible = false;
+                                  var tabEls = document.querySelectorAll('tp-yt-paper-tab, [role="tab"]');
+                                  for (var ti = 0; ti < tabEls.length; ti++) {
+                                    var tt = (tabEls[ti].textContent || '').trim().toLowerCase();
+                                    if (tt === 'up next' || tt === 'lyrics') {
+                                      var tr = tabEls[ti].getBoundingClientRect();
+                                      if (tr.width > 20 && tr.height > 10 && tr.top > window.innerHeight * 0.5 && tr.bottom <= window.innerHeight + 16) {
+                                        hasPlayerTabsVisible = true;
+                                        break;
+                                      }
+                                    }
+                                  }
+                                  var isPlayerOpen = !navBarOnTop && (layoutSaysOpen || isVisFullscreen || hasPlayerTabsVisible);
                                   function ytmFireClick(el) {
-                                    ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click'].forEach(function(en) {
+                                    try {
+                                      el.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, cancelable: true, composed: true }));
+                                    } catch(_) {}
+                                    ['mousedown', 'pointerup', 'mouseup', 'click'].forEach(function(en) {
                                       try { el.dispatchEvent(new MouseEvent(en, { bubbles: true, cancelable: true, composed: true })); } catch(_) {}
                                     });
                                     try { el.click(); } catch(_) {}
                                   }
-                                  if (isPlayerOpen) {
-                                    var collapseBtn = collapseEl;
-                                    if (!collapseBtn || !(collapseBtn.getBoundingClientRect().width > 0)) {
-                                      collapseBtn = document.querySelector('ytmusic-player-page [aria-label*="Close" i], ytmusic-player-bar .toggle-player-page-button button, ytmusic-player-bar tp-yt-paper-icon-button.toggle-player-page-button, tp-yt-paper-icon-button.toggle-player-page-button');
+                                  function ytmFindCollapseBtn() {
+                                    var sel = 'ytmusic-player-page .collapse-button button, ytmusic-player-page .collapse-button, ytmusic-player-page [aria-label*="Collapse" i], ytmusic-player-page [aria-label*="Minimize" i], ytmusic-player-page [aria-label*="Close" i], ytmusic-player-page [aria-label*="Back" i]';
+                                    var c = document.querySelector(sel);
+                                    if (c) {
+                                      var cr = c.getBoundingClientRect();
+                                      if (cr.width > 0 && cr.height > 0 && cr.top >= 0 && cr.top < 140 && cr.left >= 0 && cr.left < 140) return c;
                                     }
-                                    if ((!collapseBtn || !(collapseBtn.getBoundingClientRect().width > 0)) && playerPage) {
-                                      var btns = playerPage.querySelectorAll('button, tp-yt-paper-icon-button, yt-icon-button');
-                                      for (var i = 0; i < btns.length; i++) {
-                                        var b = btns[i];
-                                        var blbl = ((b.getAttribute('aria-label') || '') + ' ' + (b.textContent || '')).toLowerCase();
-                                        if (/menu|search|cast|account|profile|more|option|setting|share/.test(blbl)) continue;
+                                    var roots = [];
+                                    if (playerPage) {
+                                      roots.push(playerPage);
+                                      if (playerPage.shadowRoot) roots.push(playerPage.shadowRoot);
+                                    }
+                                    for (var ri = 0; ri < roots.length; ri++) {
+                                      var btns = roots[ri].querySelectorAll('button, tp-yt-paper-icon-button, yt-icon-button');
+                                      for (var bi = 0; bi < btns.length; bi++) {
+                                        var b = btns[bi];
+                                        var blbl = ((b.getAttribute('aria-label') || '') + ' ' + (b.getAttribute('title') || '') + ' ' + (b.textContent || '')).toLowerCase();
+                                        if (/menu|guide|search|cast|account|profile|more|option|setting|share|home/.test(blbl)) continue;
                                         var br = b.getBoundingClientRect();
-                                        if (br.width >= 20 && br.width <= 80 && br.height >= 20 && br.height <= 80 && br.left >= 0 && br.left <= 80 && br.top >= 0 && br.top <= 120) {
-                                          collapseBtn = b;
-                                          break;
+                                        if (br.width >= 18 && br.width <= 90 && br.height >= 18 && br.height <= 90 && br.left >= 0 && br.left <= 95 && br.top >= 0 && br.top <= 130) {
+                                          return b;
                                         }
                                       }
                                     }
-                                    if (collapseBtn && collapseBtn.getBoundingClientRect().width > 0) {
+                                    var pts = [[38, 36], [52, 36], [38, 52], [52, 52], [44, 44]];
+                                    for (var pi = 0; pi < pts.length; pi++) {
+                                      var hit = document.elementFromPoint(pts[pi][0], pts[pi][1]);
+                                      var hb = hit && hit.closest ? hit.closest('button, tp-yt-paper-icon-button, yt-icon-button, [role="button"]') : null;
+                                      if (!hb) continue;
+                                      if (hb.closest && hb.closest('ytmusic-nav-bar, ytmusic-player-bar, ytm-mobile-topbar-renderer')) continue;
+                                      var hlbl = ((hb.getAttribute('aria-label') || '') + ' ' + (hb.getAttribute('title') || '')).toLowerCase();
+                                      if (/menu|guide|search|cast|account|profile|more|option|setting|share|home/.test(hlbl)) continue;
+                                      return hb;
+                                    }
+                                    return null;
+                                  }
+                                  function ytmGoHomeAfterCollapse() {
+                                    setTimeout(function() {
+                                      var tm = document.elementFromPoint(window.innerWidth * 0.5, 28);
+                                      var navVis = !!(tm && tm.closest && tm.closest('ytmusic-nav-bar, ytm-mobile-topbar-renderer'));
+                                      if (!navVis) {
+                                        var al = document.querySelector('ytmusic-app-layout');
+                                        var ae = document.querySelector('ytmusic-app');
+                                        if (al && typeof al.closePlayerPage === 'function') { try { al.closePlayerPage(); } catch(_) {} }
+                                        else if (ae && typeof ae.closePlayerPage === 'function') { try { ae.closePlayerPage(); } catch(_) {} }
+                                        else if (window.history.length > 1) { try { window.history.back(); } catch(_) {} }
+                                      }
+                                      setTimeout(function() {
+                                        var p = location.pathname || '/';
+                                        var atHome = (p === '/' || p === '') && !/[?&](v|list|q)=/.test(location.search || '');
+                                        if (!atHome) {
+                                          var ht = document.querySelector('ytmusic-pivot-bar-item-renderer a[href="/"], ytmusic-guide-entry-renderer a[href="/"], [tab-id="FEmusic_home"]');
+                                          if (ht) ytmFireClick(ht);
+                                        }
+                                      }, 180);
+                                    }, 160);
+                                  }
+                                  if (isPlayerOpen) {
+                                    var collapseBtn = ytmFindCollapseBtn();
+                                    if (collapseBtn) {
                                       ytmFireClick(collapseBtn);
+                                      ytmGoHomeAfterCollapse();
                                       return 'collapsed';
                                     }
                                     var appEl = document.querySelector('ytmusic-app');
-                                    if (appLayout && typeof appLayout.closePlayerPage === 'function') { try { appLayout.closePlayerPage(); return 'collapsed'; } catch(_) {} }
-                                    if (appEl && typeof appEl.closePlayerPage === 'function') { try { appEl.closePlayerPage(); return 'collapsed'; } catch(_) {} }
+                                    if (appLayout && typeof appLayout.closePlayerPage === 'function') { try { appLayout.closePlayerPage(); ytmGoHomeAfterCollapse(); return 'collapsed'; } catch(_) {} }
+                                    if (appEl && typeof appEl.closePlayerPage === 'function') { try { appEl.closePlayerPage(); ytmGoHomeAfterCollapse(); return 'collapsed'; } catch(_) {} }
+                                    if (window.history.length > 1) { try { window.history.back(); ytmGoHomeAfterCollapse(); return 'collapsed'; } catch(_) {} }
                                     var homeTab0 = document.querySelector('ytmusic-pivot-bar-item-renderer a[href="/"], ytmusic-guide-entry-renderer a[href="/"], [tab-id="FEmusic_home"]');
                                     if (homeTab0) { ytmFireClick(homeTab0); return 'collapsed'; }
-                                    history.back();
                                     return 'collapsed';
                                   }
                                   var path = location.pathname || '/';
@@ -1712,7 +1794,7 @@ class BrowserActivity : AppCompatActivity() {
         val timerBtn = TextView(this).apply {
             text = "⏱"
             setTextColor(Color.parseColor("#10B981"))
-            textSize = 15f
+            textSize = 23f
             gravity = Gravity.CENTER
             setTypeface(typeface, android.graphics.Typeface.BOLD)
             background = android.graphics.drawable.GradientDrawable().apply {
@@ -1797,12 +1879,80 @@ class BrowserActivity : AppCompatActivity() {
         val dp = resources.displayMetrics.density
         val pad = (22 * dp).toInt()
         val tone = try {
-            android.media.ToneGenerator(android.media.AudioManager.STREAM_MUSIC, 65)
+            android.media.ToneGenerator(android.media.AudioManager.STREAM_MUSIC, 100)
         } catch (_: Throwable) { null }
+        val tickSoundPool: android.media.SoundPool? = try {
+            android.media.SoundPool.Builder()
+                .setMaxStreams(4)
+                .setAudioAttributes(
+                    android.media.AudioAttributes.Builder()
+                        .setUsage(android.media.AudioAttributes.USAGE_MEDIA)
+                        .setContentType(android.media.AudioAttributes.CONTENT_TYPE_MUSIC)
+                        .build()
+                )
+                .build()
+        } catch (_: Throwable) { null }
+        var tickSoundId = 0
+        var tickSoundLoaded = false
+        try {
+            if (tickSoundPool != null) {
+                tickSoundPool.setOnLoadCompleteListener { _, sampleId, status ->
+                    if (status == 0 && sampleId == tickSoundId) {
+                        tickSoundLoaded = true
+                    }
+                }
+                val wavFile = File(cacheDir, "melox_wheel_tick_v2.wav")
+                if (!wavFile.exists() || wavFile.length() < 100L) {
+                    val sampleRate = 44100
+                    val count = (sampleRate * 0.042).toInt()
+                    val dataSize = count * 2
+                    val totalSize = 36 + dataSize
+                    val buf = java.nio.ByteBuffer.allocate(44 + dataSize).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+                    buf.put("RIFF".toByteArray(Charsets.US_ASCII))
+                    buf.putInt(totalSize)
+                    buf.put("WAVE".toByteArray(Charsets.US_ASCII))
+                    buf.put("fmt ".toByteArray(Charsets.US_ASCII))
+                    buf.putInt(16)
+                    buf.putShort(1) // PCM
+                    buf.putShort(1) // Mono
+                    buf.putInt(sampleRate)
+                    buf.putInt(sampleRate * 2)
+                    buf.putShort(2) // Block align
+                    buf.putShort(16) // Bits per sample
+                    buf.put("data".toByteArray(Charsets.US_ASCII))
+                    buf.putInt(dataSize)
+                    var phase = 0.0
+                    for (i in 0 until count) {
+                        val t = i.toDouble() / sampleRate
+                        // Bold deep mechanical dial click: warm thump (290Hz -> 95Hz) + 2nd harmonic + crisp transient
+                        val freq = 95.0 + 195.0 * kotlin.math.exp(-t * 82.0)
+                        phase += 2.0 * Math.PI * freq / sampleRate
+                        val bodyEnv = kotlin.math.exp(-t * 68.0)
+                        val body = (kotlin.math.sin(phase) * 0.85 + kotlin.math.sin(phase * 2.0) * 0.22) * bodyEnv
+                        val clickEnv = kotlin.math.exp(-t * 360.0)
+                        val click = kotlin.math.sin(2.0 * Math.PI * 1120.0 * t) * clickEnv * 0.48
+                        val raw = (body + click) * 1.15
+                        // Soft-clip saturation for bold, punchy loudness without harsh crackle
+                        val sat = kotlin.math.tanh(raw)
+                        buf.putShort((sat * 32000.0).toInt().coerceIn(-32767, 32767).toShort())
+                    }
+                    wavFile.writeBytes(buf.array())
+                }
+                tickSoundId = tickSoundPool.load(wavFile.absolutePath, 1)
+            }
+        } catch (_: Throwable) {}
 
         fun playScrollTick(v: View) {
             try { v.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK) } catch (_: Throwable) {}
-            try { tone?.startTone(android.media.ToneGenerator.TONE_PROP_BEEP, 26) } catch (_: Throwable) {}
+            try {
+                if (tickSoundPool != null && tickSoundLoaded && tickSoundId != 0) {
+                    tickSoundPool.play(tickSoundId, 1.0f, 1.0f, 1, 0, 1.0f)
+                } else {
+                    tone?.startTone(android.media.ToneGenerator.TONE_DTMF_1, 32)
+                }
+            } catch (_: Throwable) {
+                try { tone?.startTone(android.media.ToneGenerator.TONE_DTMF_1, 32) } catch (_: Throwable) {}
+            }
         }
 
         val currentRem = if (sleepTimerEndAtMs > System.currentTimeMillis()) {
@@ -1951,6 +2101,7 @@ class BrowserActivity : AppCompatActivity() {
             attributes = attributes.apply { y = (16 * dp).toInt() }
         }
         dialog.setOnDismissListener {
+            try { tickSoundPool?.release() } catch (_: Throwable) {}
             try { tone?.release() } catch (_: Throwable) {}
         }
 
@@ -2034,7 +2185,7 @@ class BrowserActivity : AppCompatActivity() {
             btn.setTextColor(Color.parseColor("#10B981"))
         } else {
             btn.text = "⏱"
-            btn.textSize = 15f
+            btn.textSize = 23f
             btn.setTextColor(Color.parseColor("#10B981"))
         }
     }
@@ -2455,6 +2606,28 @@ class BrowserActivity : AppCompatActivity() {
         val row = findViewById<LinearLayout>(R.id.homeCustomShortcutsRow) ?: return
         row.removeAllViews()
         val prefs = getSharedPreferences("melox_home_shortcuts", MODE_PRIVATE)
+        if (!prefs.getBoolean("seeded_hdplay4u", false)) {
+            val initRaw = prefs.getString("items", "[]") ?: "[]"
+            val initArr = try { JSONArray(initRaw) } catch (_: Exception) { JSONArray() }
+            var alreadyExists = false
+            for (k in 0 until initArr.length()) {
+                val u = initArr.optJSONObject(k)?.optString("url").orEmpty().trim().trimEnd('/').lowercase()
+                if (u == "https://hdplay4u.net") {
+                    alreadyExists = true
+                    break
+                }
+            }
+            if (!alreadyExists) {
+                initArr.put(JSONObject().apply {
+                    put("name", "HDPlay4U")
+                    put("url", "https://hdplay4u.net/")
+                })
+            }
+            prefs.edit()
+                .putString("items", initArr.toString())
+                .putBoolean("seeded_hdplay4u", true)
+                .apply()
+        }
         val raw = prefs.getString("items", "[]") ?: "[]"
         val arr = try { JSONArray(raw) } catch (_: Exception) { JSONArray() }
         if (arr.length() == 0) {
@@ -2868,13 +3041,6 @@ class BrowserActivity : AppCompatActivity() {
         refreshHomePillTimerLabel()
         homePillContainer?.visibility = if (homePillTitle.isNotBlank()) View.VISIBLE else View.GONE
         btnHomeOpenTabs.visibility = View.GONE
-        if (homePillIsPlaying) {
-            val ytResume = ytMiniTab?.webView ?: tabs.firstOrNull { it === lastMediaTab && it.modeHomeUrl == YOUTUBE_URL }?.webView
-            ytResume?.evaluateJavascript(
-                "(function(){try{var mp=document.getElementById('movie_player');if(mp&&mp.playVideo)mp.playVideo();document.querySelectorAll('video').forEach(function(v){if(v.paused&&!v.ended)v.play().catch(function(){});});}catch(_){}})();",
-                null
-            )
-        }
     }
 
     private fun ensureYtBrowseTabPrewarmed(initialUrl: String = YOUTUBE_URL) {
@@ -2983,8 +3149,8 @@ class BrowserActivity : AppCompatActivity() {
         var pullReady = false
         var pullTriggered = false
         var canPullRefresh = false
-        val pullThresholdPx = 92f * swipeDensity
-        val pullShowPx = 28f * swipeDensity
+        val pullThresholdPx = maxOf(340f * swipeDensity, resources.displayMetrics.heightPixels * 0.42f)
+        val pullShowPx = 115f * swipeDensity
         val pullBadge = TextView(this).apply {
             text = "↻"
             textSize = 18f
@@ -3012,11 +3178,18 @@ class BrowserActivity : AppCompatActivity() {
                 pullBadge.visibility = View.GONE
                 pullBadge.translationY = 0f
                 pullBadge.rotation = 0f
+                pullBadge.scaleX = 1.0f
+                pullBadge.scaleY = 1.0f
+                (pullBadge.background as? android.graphics.drawable.GradientDrawable)?.setStroke(
+                    (1 * swipeDensity).toInt(),
+                    Color.parseColor("#2E2E38")
+                )
             }.start()
         }
         fun isAllowedPullRefresh(t: BrowserTab): Boolean {
             if (homeChooserContainer.visibility == View.VISIBLE || customView != null) return false
-            if (t.modeHomeUrl == null) return true
+            val mode = t.modeHomeUrl ?: return true
+            if (mode != HOME_URL && mode != YOUTUBE_URL && mode != SPOTIFY_URL) return true
             val cur = try { Uri.parse(t.url) } catch (_: Exception) { null }
             val p = cur?.path.orEmpty()
             return p.isEmpty() || p == "/" || p == "/home"
@@ -3073,14 +3246,23 @@ class BrowserActivity : AppCompatActivity() {
                         val dx = ev.x - downX
                         if (dy > pullShowPx && dy > kotlin.math.abs(dx) * 1.5f) {
                             pullReady = true
-                            val clamped = (dy - pullShowPx).coerceAtMost(pullThresholdPx)
-                            val frac = (clamped / pullThresholdPx).coerceIn(0f, 1f)
+                            val clamped = (dy - pullShowPx).coerceAtMost(pullThresholdPx - pullShowPx)
+                            val frac = (clamped / (pullThresholdPx - pullShowPx)).coerceIn(0f, 1f)
                             pullBadge.visibility = View.VISIBLE
                             pullBadge.alpha = (0.35f + frac * 0.65f)
-                            pullBadge.translationY = clamped * 0.55f
-                            pullBadge.rotation = frac * 220f
+                            pullBadge.translationY = clamped * 0.36f
+                            pullBadge.rotation = frac * 240f
                             pullBadge.bringToFront()
-                            pullTriggered = dy >= pullThresholdPx
+                            val armed = dy >= pullThresholdPx
+                            if (armed != pullTriggered) {
+                                pullTriggered = armed
+                                pullBadge.scaleX = if (armed) 1.14f else 1.0f
+                                pullBadge.scaleY = if (armed) 1.14f else 1.0f
+                                (pullBadge.background as? android.graphics.drawable.GradientDrawable)?.setStroke(
+                                    ((if (armed) 2f else 1f) * swipeDensity).toInt(),
+                                    Color.parseColor(if (armed) "#10B981" else "#2E2E38")
+                                )
+                            }
                         } else if (dy < 0 && pullReady) {
                             pullReady = false
                             pullTriggered = false
@@ -3108,6 +3290,37 @@ class BrowserActivity : AppCompatActivity() {
         }
 
         wv.webViewClient = object : WebViewClient() {
+            override fun onReceivedError(
+                view: WebView?,
+                request: WebResourceRequest?,
+                error: android.webkit.WebResourceError?
+            ) {
+                super.onReceivedError(view, request, error)
+                if (request?.isForMainFrame != true) return
+                val failUrl = request.url?.toString() ?: tab.url
+                if (!failUrl.startsWith("http")) return
+                val errMsg = error?.description?.toString()?.ifBlank { "Connection timed out" } ?: "Connection timed out"
+                val safeUrl = failUrl.replace("\"", "&quot;").replace("'", "\\'")
+                val html = """
+                    <!DOCTYPE html><html><head><meta name="viewport" content="width=device-width,initial-scale=1">
+                    <style>
+                      body{margin:0;height:100vh;display:flex;flex-direction:column;align-items:center;justify-content:center;background:#09090B;color:#F4F4F5;font-family:system-ui,-apple-system,sans-serif;text-align:center;padding:24px;box-sizing:border-box}
+                      .icon{font-size:44px;margin-bottom:14px;opacity:.9}
+                      h2{margin:0 0 8px;font-size:20px}
+                      p{margin:0 0 6px;color:#A1A1AA;font-size:13.5px;word-break:break-all;max-width:320px}
+                      .code{color:#71717A;font-size:12px;margin-bottom:22px}
+                      button{background:#10B981;color:#04150E;border:none;border-radius:999px;padding:12px 28px;font-size:14.5px;font-weight:700;cursor:pointer}
+                    </style></head><body>
+                      <div class="icon">⟳</div>
+                      <h2>Page couldn't load</h2>
+                      <p>$safeUrl</p>
+                      <div class="code">$errMsg</div>
+                      <button onclick="location.replace('$safeUrl')">Refresh</button>
+                    </body></html>
+                """.trimIndent()
+                view?.loadDataWithBaseURL(failUrl, html, "text/html", "UTF-8", failUrl)
+            }
+
             override fun shouldInterceptRequest(
                 view: WebView?,
                 request: WebResourceRequest?
@@ -4698,9 +4911,9 @@ class BrowserActivity : AppCompatActivity() {
                 if (!v.__meloxMiniPauseListener) {
                   v.__meloxMiniPauseListener = true;
                   v.addEventListener('pause', function() {
-                    if (window.__meloxMiniLock && !window.__meloxAllowMiniPause) {
+                    if (window.__meloxMiniLock && !window.__meloxAllowMiniPause && !window.__meloxUserPaused) {
                       setTimeout(function() {
-                        if (window.__meloxMiniLock && !window.__meloxAllowMiniPause && v.paused) {
+                        if (window.__meloxMiniLock && !window.__meloxAllowMiniPause && !window.__meloxUserPaused && v.paused) {
                           v.play().catch(function(){});
                         }
                       }, 40);
@@ -5147,19 +5360,31 @@ class BrowserActivity : AppCompatActivity() {
                 val resumeJs = """
                     (function(){
                       window.__meloxInBackground = true;
-                      var m = document.querySelector('video, audio');
-                      if (m && !m.paused && !m.ended) { window.__meloxWasPlaying = true; }
+                      if (window.__meloxBgTimers) {
+                        window.__meloxBgTimers.forEach(function(id) { try { clearTimeout(id); } catch(_) {} });
+                      }
+                      window.__meloxBgTimers = [];
+                      var pausedRecently = (Date.now() - (window.__meloxLastPauseAt || 0)) < 2500;
+                      var anyNowPlaying = false;
+                      document.querySelectorAll('video, audio').forEach(function(x) {
+                        if (!x.paused && !x.ended) anyNowPlaying = true;
+                      });
+                      if (!anyNowPlaying && location.hostname.indexOf('spotify.com') !== -1) {
+                        var sp = document.querySelector('[data-testid="control-button-playpause"]');
+                        if (sp && /pause/i.test(sp.getAttribute('aria-label') || '')) anyNowPlaying = true;
+                      }
+                      window.__meloxWasPlaying = anyNowPlaying;
+                      if (!anyNowPlaying || window.__meloxUserPaused || pausedRecently) return;
                       function tryKeepPlay() {
                         if (!window.__meloxInBackground || !window.__meloxWasPlaying || window.__meloxUserPaused) return;
+                        if ((Date.now() - (window.__meloxLastPauseAt || 0)) < 2500) return;
                         var mp = document.getElementById('movie_player');
                         if (mp && mp.playVideo) { try { mp.playVideo(); } catch(_) {} }
                         document.querySelectorAll('video, audio').forEach(function(v){
                           if (v.paused && !v.ended) { v.play().catch(function(){}); }
                         });
                       }
-                      setTimeout(tryKeepPlay, 200);
-                      setTimeout(tryKeepPlay, 550);
-                      setTimeout(tryKeepPlay, 1000);
+                      window.__meloxBgTimers.push(setTimeout(tryKeepPlay, 220));
                     })();
                 """.trimIndent()
                 tab.webView.evaluateJavascript(resumeJs, null)
@@ -5322,6 +5547,95 @@ class BrowserActivity : AppCompatActivity() {
                   e.preventDefault();
                   goQuery(document.getElementById('q').value);
                 }
+                  function renderFavBubbles() {
+                    var wrap = document.querySelector('.chips-wrap');
+                    if (!wrap || !window.MeloxMedia || !window.MeloxMedia.getFavoritesJson) return;
+                    var arr = [];
+                    try { arr = JSON.parse(window.MeloxMedia.getFavoritesJson() || '[]'); } catch(_) { arr = []; }
+                    if (!Array.isArray(arr)) arr = [];
+                    wrap.innerHTML = '';
+                    var count = Math.min(arr.length, 16);
+                    for (var i = 0; i < count; i++) {
+                      var obj = arr[i] || {};
+                      var bUrl = (obj.url || '').trim();
+                      if (!bUrl) continue;
+                      var bTitle = (obj.title || '').trim() || bUrl.replace(/^https?:\/\/(www\.)?/i, '');
+                      var letter = (bTitle.charAt(0) || '★').toUpperCase();
+                      var host = '';
+                      try { host = new URL(bUrl).hostname.replace(/^www\./i, ''); } catch(_) {}
+                      (function(u, t, ltr, h) {
+                        var item = document.createElement('div');
+                        item.className = 'chip-item';
+                        item.style.cssText = 'position:relative;animation:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;';
+                        var circle = document.createElement('div');
+                        circle.className = 'chip-circle';
+                        circle.style.overflow = 'hidden';
+                        if (h) {
+                          var img = document.createElement('img');
+                          img.src = 'https://www.google.com/s2/favicons?sz=128&domain=' + encodeURIComponent(h);
+                          img.alt = '';
+                          img.style.cssText = 'width:34px;height:34px;border-radius:50%;object-fit:cover;display:block;pointer-events:none;';
+                          img.onerror = function() { circle.innerHTML = ''; circle.textContent = ltr; };
+                          circle.appendChild(img);
+                        } else {
+                          circle.textContent = ltr;
+                        }
+                        var lbl = document.createElement('div');
+                        lbl.className = 'chip-label';
+                        lbl.textContent = t;
+                        item.appendChild(circle);
+                        item.appendChild(lbl);
+                        var lpTimer = null, lpFired = false, sx = 0, sy = 0;
+                        item.addEventListener('touchstart', function(ev) {
+                          lpFired = false;
+                          if (ev.touches && ev.touches.length === 1) {
+                            sx = ev.touches[0].clientX;
+                            sy = ev.touches[0].clientY;
+                            lpTimer = setTimeout(function() {
+                              lpFired = true;
+                              try { if (navigator.vibrate) navigator.vibrate(25); } catch(_) {}
+                              if (window.MeloxMedia && window.MeloxMedia.favoriteOptions) {
+                                window.MeloxMedia.favoriteOptions(u, t);
+                              }
+                            }, 460);
+                          }
+                        }, { passive: true });
+                        item.addEventListener('touchmove', function(ev) {
+                          if (!lpTimer || !ev.touches || !ev.touches.length) return;
+                          var dx = ev.touches[0].clientX - sx;
+                          var dy = ev.touches[0].clientY - sy;
+                          if (dx * dx + dy * dy > 100) { clearTimeout(lpTimer); lpTimer = null; }
+                        }, { passive: true });
+                        ['touchend', 'touchcancel'].forEach(function(en) {
+                          item.addEventListener(en, function() {
+                            if (lpTimer) { clearTimeout(lpTimer); lpTimer = null; }
+                          }, { passive: true });
+                        });
+                        item.oncontextmenu = function(ev) {
+                          ev.preventDefault();
+                          if (window.MeloxMedia && window.MeloxMedia.favoriteOptions) {
+                            window.MeloxMedia.favoriteOptions(u, t);
+                          }
+                          return false;
+                        };
+                        item.onclick = function() {
+                          if (lpFired) { lpFired = false; return; }
+                          goQuery(u);
+                        };
+                        wrap.appendChild(item);
+                      })(bUrl, bTitle, letter, host);
+                    }
+                    var addItem = document.createElement('div');
+                    addItem.className = 'chip-item';
+                    addItem.style.cssText = 'animation:none;user-select:none;-webkit-user-select:none;';
+                    addItem.innerHTML = '<div class="chip-circle" style="border:1px solid rgba(16,185,129,0.45);background:rgba(16,185,129,0.1);color:#10b981;font-size:24px;">+</div><div class="chip-label">Add</div>';
+                    addItem.onclick = function() {
+                      if (window.MeloxMedia && window.MeloxMedia.addFavorite) window.MeloxMedia.addFavorite();
+                    };
+                    wrap.appendChild(addItem);
+                  }
+                  window.addEventListener('pageshow', renderFavBubbles);
+                  if (${if (!isPrivate) "true" else "false"}) { renderFavBubbles(); }
               </script>
             </body>
             </html>
@@ -5363,15 +5677,237 @@ class BrowserActivity : AppCompatActivity() {
     }
 
     private fun removeBookmarkByUrl(targetUrl: String) {
+        val normTarget = targetUrl.trim().trimEnd('/').lowercase()
         val prefs = getSharedPreferences("melox_bookmarks", MODE_PRIVATE)
         val raw = prefs.getString("items", "[]") ?: "[]"
         val arr = try { JSONArray(raw) } catch (_: Exception) { JSONArray() }
         val updated = JSONArray()
         for (i in 0 until arr.length()) {
             val obj = arr.optJSONObject(i) ?: continue
-            if (obj.optString("url") != targetUrl) updated.put(obj)
+            val normItem = obj.optString("url").trim().trimEnd('/').lowercase()
+            if (normItem != normTarget) updated.put(obj)
         }
-        prefs.edit().putString("items", updated.toString()).apply()
+        prefs.edit().putString("items", updated.toString()).commit()
+    }
+
+    private fun updateBookmarkEntry(oldUrl: String, newTitle: String, newUrl: String) {
+        val normOld = oldUrl.trim().trimEnd('/').lowercase()
+        val prefs = getSharedPreferences("melox_bookmarks", MODE_PRIVATE)
+        val raw = prefs.getString("items", "[]") ?: "[]"
+        val arr = try { JSONArray(raw) } catch (_: Exception) { JSONArray() }
+        val updated = JSONArray()
+        for (i in 0 until arr.length()) {
+            val obj = arr.optJSONObject(i) ?: continue
+            val normItem = obj.optString("url").trim().trimEnd('/').lowercase()
+            if (normItem == normOld) {
+                updated.put(JSONObject().apply {
+                    put("title", newTitle.trim())
+                    put("url", newUrl.trim())
+                })
+            } else {
+                updated.put(obj)
+            }
+        }
+        prefs.edit().putString("items", updated.toString()).commit()
+    }
+
+    private fun showFavoriteOptionsSheet(url: String, title: String) {
+        val dp = resources.displayMetrics.density
+        val dlg = android.app.Dialog(this).apply {
+            requestWindowFeature(android.view.Window.FEATURE_NO_TITLE)
+            window?.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(Color.TRANSPARENT))
+        }
+        val card = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding((20 * dp).toInt(), (18 * dp).toInt(), (20 * dp).toInt(), (20 * dp).toInt())
+            background = android.graphics.drawable.GradientDrawable().apply {
+                cornerRadius = 24 * dp
+                setColor(Color.parseColor("#0D1210"))
+                setStroke((1 * dp).toInt(), Color.parseColor("#2B4036"))
+            }
+            alpha = 0f
+            translationY = 48 * dp
+        }
+        card.addView(TextView(this).apply {
+            text = title
+            setTextColor(Color.WHITE)
+            textSize = 17f
+            setTypeface(typeface, android.graphics.Typeface.BOLD)
+            maxLines = 1
+            ellipsize = android.text.TextUtils.TruncateAt.END
+        })
+        card.addView(TextView(this).apply {
+            text = url
+            setTextColor(Color.parseColor("#71717A"))
+            textSize = 12f
+            maxLines = 1
+            ellipsize = android.text.TextUtils.TruncateAt.END
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply {
+                topMargin = (2 * dp).toInt()
+                bottomMargin = (14 * dp).toInt()
+            }
+        })
+        fun makeAction(label: String, textHex: String, bgHex: String, strokeHex: String, onClick: () -> Unit): TextView {
+            return TextView(this).apply {
+                text = label
+                textSize = 14.5f
+                gravity = Gravity.CENTER
+                setTypeface(typeface, android.graphics.Typeface.BOLD)
+                setTextColor(Color.parseColor(textHex))
+                background = android.graphics.drawable.GradientDrawable().apply {
+                    cornerRadius = 14 * dp
+                    setColor(Color.parseColor(bgHex))
+                    setStroke((1 * dp).toInt(), Color.parseColor(strokeHex))
+                }
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    (46 * dp).toInt()
+                ).apply { bottomMargin = (10 * dp).toInt() }
+                setOnClickListener {
+                    dlg.dismiss()
+                    onClick()
+                }
+            }
+        }
+        card.addView(makeAction("Edit Shortcut", "#10B981", "#111B16", "#3310B981") {
+            showEditFavoriteDialog(url, title) {
+                if (activeTab.url == "https://melox.local/" || activeTab.url.isBlank()) {
+                    openNewTabStartPage(activeTab.isPrivate)
+                }
+            }
+        })
+        card.addView(makeAction("Remove Shortcut", "#FCA5A5", "#28171C", "#38FCA5A5") {
+            removeBookmarkByUrl(url)
+            if (activeTab.url == "https://melox.local/" || activeTab.url.isBlank()) {
+                openNewTabStartPage(activeTab.isPrivate)
+            }
+        })
+        card.addView(TextView(this).apply {
+            text = "Cancel"
+            textSize = 13.5f
+            gravity = Gravity.CENTER
+            setTextColor(Color.parseColor("#A1A1AA"))
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                (38 * dp).toInt()
+            )
+            setOnClickListener { dlg.dismiss() }
+        })
+        dlg.setContentView(card)
+        dlg.window?.apply {
+            setLayout((resources.displayMetrics.widthPixels * 0.88f).toInt(), ViewGroup.LayoutParams.WRAP_CONTENT)
+            setGravity(Gravity.BOTTOM)
+            attributes = attributes.apply { y = (22 * dp).toInt() }
+            setDimAmount(0.6f)
+        }
+        dlg.show()
+        card.animate().alpha(1f).translationY(0f).setDuration(220L)
+            .setInterpolator(android.view.animation.DecelerateInterpolator()).start()
+    }
+
+    private fun showEditFavoriteDialog(oldUrl: String, oldTitle: String, onSaved: () -> Unit) {
+        val dp = resources.displayMetrics.density
+        val editDlg = android.app.Dialog(this).apply {
+            requestWindowFeature(android.view.Window.FEATURE_NO_TITLE)
+            window?.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(Color.TRANSPARENT))
+        }
+        val card = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding((20 * dp).toInt(), (20 * dp).toInt(), (20 * dp).toInt(), (18 * dp).toInt())
+            background = android.graphics.drawable.GradientDrawable().apply {
+                cornerRadius = 22 * dp
+                setColor(Color.parseColor("#0D1210"))
+                setStroke((1 * dp).toInt(), Color.parseColor("#2B4036"))
+            }
+        }
+        card.addView(TextView(this).apply {
+            text = "Edit Shortcut"
+            setTextColor(Color.WHITE)
+            textSize = 18f
+            setTypeface(typeface, android.graphics.Typeface.BOLD)
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = (14 * dp).toInt() }
+        })
+        val nameInput = EditText(this).apply {
+            setText(oldTitle)
+            hint = "Name"
+            setHintTextColor(Color.parseColor("#71717A"))
+            setTextColor(Color.WHITE)
+            setSingleLine(true)
+            background = android.graphics.drawable.GradientDrawable().apply {
+                cornerRadius = 12 * dp
+                setColor(Color.parseColor("#18181B"))
+                setStroke((1 * dp).toInt(), Color.parseColor("#272733"))
+            }
+            setPadding((14 * dp).toInt(), (12 * dp).toInt(), (14 * dp).toInt(), (12 * dp).toInt())
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = (10 * dp).toInt() }
+        }
+        val urlInput = EditText(this).apply {
+            setText(oldUrl)
+            hint = "https://..."
+            setHintTextColor(Color.parseColor("#71717A"))
+            setTextColor(Color.WHITE)
+            setSingleLine(true)
+            background = android.graphics.drawable.GradientDrawable().apply {
+                cornerRadius = 12 * dp
+                setColor(Color.parseColor("#18181B"))
+                setStroke((1 * dp).toInt(), Color.parseColor("#272733"))
+            }
+            setPadding((14 * dp).toInt(), (12 * dp).toInt(), (14 * dp).toInt(), (12 * dp).toInt())
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = (16 * dp).toInt() }
+        }
+        card.addView(nameInput)
+        card.addView(urlInput)
+        val btnRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.END
+        }
+        btnRow.addView(TextView(this).apply {
+            text = "Cancel"
+            setTextColor(Color.parseColor("#A1A1AA"))
+            textSize = 14f
+            setPadding((16 * dp).toInt(), (10 * dp).toInt(), (16 * dp).toInt(), (10 * dp).toInt())
+            setOnClickListener { editDlg.dismiss() }
+        })
+        btnRow.addView(TextView(this).apply {
+            text = "Save"
+            setTextColor(Color.parseColor("#09090B"))
+            textSize = 14f
+            setTypeface(typeface, android.graphics.Typeface.BOLD)
+            background = android.graphics.drawable.GradientDrawable().apply {
+                cornerRadius = 12 * dp
+                setColor(Color.parseColor("#10B981"))
+            }
+            setPadding((20 * dp).toInt(), (10 * dp).toInt(), (20 * dp).toInt(), (10 * dp).toInt())
+            setOnClickListener {
+                var newUrl = urlInput.text.toString().trim()
+                if (newUrl.isEmpty()) return@setOnClickListener
+                if (!newUrl.startsWith("http://") && !newUrl.startsWith("https://")) {
+                    newUrl = "https://$newUrl"
+                }
+                val newTitle = nameInput.text.toString().trim().ifEmpty {
+                    newUrl.removePrefix("https://").removePrefix("http://").removePrefix("www.")
+                }
+                updateBookmarkEntry(oldUrl, newTitle, newUrl)
+                editDlg.dismiss()
+                onSaved()
+            }
+        })
+        card.addView(btnRow)
+        editDlg.setContentView(card)
+        editDlg.window?.setLayout((resources.displayMetrics.widthPixels * 0.88f).toInt(), ViewGroup.LayoutParams.WRAP_CONTENT)
+        editDlg.show()
     }
 
     private fun showAddFavoriteDialog(onSaved: () -> Unit) {
@@ -5515,16 +6051,20 @@ class BrowserActivity : AppCompatActivity() {
                 bUrl.removePrefix("https://").removePrefix("http://").removePrefix("www.")
             }
             val letter = bTitle.firstOrNull()?.uppercaseChar()?.toString() ?: "★"
-            val safeJsUrl = bUrl.replace("\\", "\\\\").replace("'", "\\'").replace("\"", "&quot;")
-            val safeJsTitle = bTitle.replace("\\", "\\\\").replace("'", "\\'").replace("\"", "&quot;")
+            val host = try { Uri.parse(bUrl).host?.removePrefix("www.").orEmpty() } catch (_: Exception) { "" }
             val safeHtml = bTitle.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
-            sb.append("<div class=\"chip-item\" style=\"position:relative;animation:none;\" onclick=\"goQuery('$safeJsUrl')\">")
-            sb.append("<div class=\"chip-circle\">$letter</div>")
-            sb.append("<span onclick=\"event.stopPropagation();if(window.MeloxMedia&&window.MeloxMedia.removeFavorite)window.MeloxMedia.removeFavorite('$safeJsUrl','$safeJsTitle');\" style=\"position:absolute;top:-4px;right:0;width:18px;height:18px;border-radius:50%;background:#27272a;border:1px solid #3f3f46;color:#e4e4e7;font-size:11px;line-height:16px;text-align:center;font-weight:700;\">×</span>")
+            val iconHtml = if (host.isNotEmpty()) {
+                val safeHost = Uri.encode(host)
+                "<img src=\"https://www.google.com/s2/favicons?sz=128&domain=$safeHost\" alt=\"\" style=\"width:34px;height:34px;border-radius:50%;object-fit:cover;display:block;pointer-events:none;\" onerror=\"this.parentNode.textContent='$letter'\" />"
+            } else {
+                letter
+            }
+            sb.append("<div class=\"chip-item\" style=\"position:relative;animation:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;\">")
+            sb.append("<div class=\"chip-circle\" style=\"overflow:hidden;\">$iconHtml</div>")
             sb.append("<div class=\"chip-label\">$safeHtml</div>")
             sb.append("</div>")
         }
-        sb.append("<div class=\"chip-item\" style=\"animation:none;\" onclick=\"if(window.MeloxMedia&&window.MeloxMedia.addFavorite)window.MeloxMedia.addFavorite();\">")
+        sb.append("<div class=\"chip-item\" style=\"animation:none;\">")
         sb.append("<div class=\"chip-circle\" style=\"border:1px solid rgba(16,185,129,0.45);background:rgba(16,185,129,0.1);color:#10b981;font-size:24px;\">+</div>")
         sb.append("<div class=\"chip-label\">Add</div>")
         sb.append("</div>")
@@ -5984,6 +6524,7 @@ class BrowserActivity : AppCompatActivity() {
                     window.__meloxActiveMediaEl = this;
                     window.__meloxWasPlaying = true;
                     window.__meloxUserPaused = false;
+                    window.__meloxLastPauseAt = 0;
                     var self = this;
                     try {
                       if (window.__meloxForceNotify) {
@@ -6004,6 +6545,25 @@ class BrowserActivity : AppCompatActivity() {
                     } catch (_) {}
                     return origHtmlPlay.apply(this, arguments);
                   };
+                  document.addEventListener('pause', function(ev) {
+                    var el = ev.target;
+                    if (!el || (el.tagName !== 'AUDIO' && el.tagName !== 'VIDEO')) return;
+                    if (el.ended) return;
+                    if (window.__meloxMiniLock && !window.__meloxAllowMiniPause) return;
+                    var anyOtherPlaying = false;
+                    document.querySelectorAll('audio, video').forEach(function(m) {
+                      if (m !== el && !m.paused && !m.ended) anyOtherPlaying = true;
+                    });
+                    if (!anyOtherPlaying) {
+                      window.__meloxUserPaused = true;
+                      window.__meloxWasPlaying = false;
+                      window.__meloxLastPauseAt = Date.now();
+                      if (window.__meloxBgTimers) {
+                        window.__meloxBgTimers.forEach(function(id) { try { clearTimeout(id); } catch(_) {} });
+                        window.__meloxBgTimers = [];
+                      }
+                    }
+                  }, true);
                 }
                 try {
                   Object.defineProperty(document, 'hidden', { get: function() { return false; }, configurable: true });
@@ -6191,7 +6751,7 @@ class BrowserActivity : AppCompatActivity() {
               if (location.hostname.indexOf('youtube.com') !== -1 && !window.__meloxYtmTouchGuard) {
                 window.__meloxYtmTouchGuard = true;
                 var isYtmOnly = (location.hostname === 'music.youtube.com');
-                var ytmMoveThreshSq = isYtmOnly ? 100 : 196;
+                var ytmMoveThreshSq = isYtmOnly ? 49 : 196;
                 var ytmStartX = 0, ytmStartY = 0, ytmMoved = false, ytmStartAt = 0, ytmWasScrolling = false;
                 window.__meloxYtmLastScrollAt = 0;
                 window.addEventListener('touchstart', function(ev) {
@@ -6200,7 +6760,7 @@ class BrowserActivity : AppCompatActivity() {
                     ytmStartY = ev.touches[0].clientY;
                     ytmStartAt = Date.now();
                     ytmMoved = false;
-                    ytmWasScrolling = (Date.now() - window.__meloxYtmLastScrollAt) < (isYtmOnly ? 120 : 100);
+                    ytmWasScrolling = (Date.now() - window.__meloxYtmLastScrollAt) < (isYtmOnly ? 220 : 100);
                   }
                 }, { capture: true, passive: true });
                 window.addEventListener('touchmove', function(ev) {
@@ -6222,8 +6782,14 @@ class BrowserActivity : AppCompatActivity() {
                 window.addEventListener('click', function(ev) {
                   var tgt = ev.target;
                   if (tgt && tgt.closest && tgt.closest('ytmusic-nav-bar, ytmusic-player-bar, ytmusic-pivot-bar-renderer, ytm-mobile-topbar-renderer, ytm-pivot-bar-renderer, #player-container-id, .ytp-chrome-bottom')) return;
+                  if (isYtmOnly && (!navigator.onLine || (tgt && tgt.closest && tgt.closest('.skeleton, [is-loading]')))) {
+                    if (ev.cancelable) ev.preventDefault();
+                    ev.stopPropagation();
+                    ev.stopImmediatePropagation();
+                    return;
+                  }
                   var heldMs = ytmStartAt > 0 ? (Date.now() - ytmStartAt) : 100;
-                  if (ytmMoved || ytmWasScrolling || heldMs > 750) {
+                  if (ytmMoved || ytmWasScrolling || heldMs > (isYtmOnly ? 420 : 750)) {
                     if (ev.cancelable) ev.preventDefault();
                     ev.stopPropagation();
                     ev.stopImmediatePropagation();
@@ -6503,11 +7069,53 @@ class BrowserActivity : AppCompatActivity() {
                 }
                 function stripAdsFromJson(obj) {
                   if (!obj || typeof obj !== 'object') return obj;
+                  if (obj.adPlacements) obj.adPlacements = [];
+                  if (obj.playerAds) obj.playerAds = [];
+                  if (obj.adSlots) obj.adSlots = [];
                   delete obj.adPlacements;
                   delete obj.playerAds;
                   delete obj.adSlots;
                   delete obj.adBreakHeartbeatParams;
+                  delete obj.adBreakParams;
+                  delete obj.adLayoutParams;
+                  if (obj.playerResponse && typeof obj.playerResponse === 'object') {
+                    delete obj.playerResponse.adPlacements;
+                    delete obj.playerResponse.playerAds;
+                    delete obj.playerResponse.adSlots;
+                    delete obj.playerResponse.adBreakHeartbeatParams;
+                    delete obj.playerResponse.adBreakParams;
+                  }
                   return obj;
+                }
+                if (location.hostname.indexOf('youtube.com') !== -1) {
+                  try {
+                    if (window.ytInitialPlayerResponse) stripAdsFromJson(window.ytInitialPlayerResponse);
+                    if (!window.__meloxYtInitPrHooked) {
+                      window.__meloxYtInitPrHooked = true;
+                      var __ytInitPrVal = window.ytInitialPlayerResponse;
+                      Object.defineProperty(window, 'ytInitialPlayerResponse', {
+                        configurable: true,
+                        enumerable: true,
+                        get: function() { return __ytInitPrVal; },
+                        set: function(v) { __ytInitPrVal = stripAdsFromJson(v); }
+                      });
+                    }
+                  } catch (_) {}
+                  try {
+                    if (!JSON.__meloxParseHooked) {
+                      JSON.__meloxParseHooked = true;
+                      var __origJsonParse = JSON.parse;
+                      JSON.parse = function() {
+                        var res = __origJsonParse.apply(this, arguments);
+                        if (window.__meloxShieldsEnabled && res && typeof res === 'object' &&
+                            (res.adPlacements || res.playerAds || res.adSlots || res.adBreakHeartbeatParams || res.adBreakParams ||
+                             (res.playerResponse && (res.playerResponse.adPlacements || res.playerResponse.playerAds)))) {
+                          stripAdsFromJson(res);
+                        }
+                        return res;
+                      };
+                    }
+                  } catch (_) {}
                 }
                 var origFetch = window.fetch;
                 if (origFetch) {
@@ -6562,7 +7170,24 @@ class BrowserActivity : AppCompatActivity() {
                   st.textContent = '*, *::before, *::after { -webkit-tap-highlight-color: transparent !important; } yt-touch-feedback-shape, .yt-spec-touch-feedback-shape, .yt-spec-touch-feedback-shape__fill, .yt-spec-touch-feedback-shape__stroke, tp-yt-paper-ripple, paper-ripple, yt-interaction, .yt-interaction, [class*="touch-feedback"] { display: none !important; opacity: 0 !important; visibility: hidden !important; background: transparent !important; } ytm-video-with-context-renderer:active, ytm-rich-item-renderer:active, ytm-compact-video-renderer:active, ytm-media-item:active { background: transparent !important; box-shadow: none !important; } [data-testid="upgrade-button"], [data-testid="install-app-link"], [data-testid="ad-slot-container"], [data-testid="hpto-parent-container"], [data-testid="context-item-info-ad"], a[href*="spotify.com/download"], a[href="/download"], ytmusic-mealbar-promo-renderer, ytmusic-chip-cloud-renderer, ytmusic-feed-filter-chip-bar-renderer, ytmusic-av-toggle .video-button, ytmusic-av-toggle [aria-label="Video" i], ytmusic-av-toggle .av-toggle-button:nth-child(2), ytmusic-player-page .fullscreen-button, ytmusic-player .fullscreen-button, tp-yt-paper-icon-button.fullscreen-button, ytmusic-player-bar .fullscreen-button, #player .fullscreen-button, ytmusic-player-page [aria-label*="full screen" i], ytmusic-player-page [aria-label*="fullscreen" i], .ytp-ad-module, .ytp-ad-overlay-container, ytd-ad-slot-renderer, ytm-ad-slot-renderer, ad-slot-renderer, ytm-in-feed-ad-layout-renderer, ytd-in-feed-ad-layout-renderer, ytm-promoted-video-renderer, ytd-promoted-video-renderer, ytm-promoted-sparkles-web-renderer, ytd-promoted-sparkles-web-renderer, ytm-promoted-sparkles-text-search-renderer, ytm-compact-promoted-item-renderer, ytm-statement-banner-renderer, ytm-brand-video-shelf-renderer, ytm-brand-video-singleton-renderer, ytm-search-pyv-renderer, ytm-reel-shelf-renderer, ytm-reel-item-renderer, ytm-rich-grid-slim-media, ytm-shorts-lockup-view-model, ytm-shorts-lockup-view-model-v2, shorts-lockup-view-model, shorts-lockup-view-model-v2, ytd-reel-shelf-renderer, ytd-rich-shelf-renderer[is-shorts], ytd-mini-guide-entry-renderer[aria-label="Shorts"], ytm-open-app-button-renderer, .open-app-button, ytm-mobile-topbar-renderer yt-button-view-model, ytm-mobile-topbar-renderer .yt-spec-button-view-model, ytm-mobile-topbar-renderer a[href*="app.goo.gl"], ytm-mobile-topbar-renderer a[href*="intent:"], ytmusic-nav-bar a[href*="app.goo.gl"], ytmusic-nav-bar a[href*="intent:"], ytmusic-nav-bar .open-app-button, [aria-label*="Open App" i], [aria-label*="Get App" i], [aria-label*="Open in app" i], ytm-upsell-dialog-renderer, ytmusic-upsell-dialog-renderer, .ytp-speedmaster-overlay, ytm-speedmaster-edu, [class*="speedmaster"], ytmusic-nav-bar a.ytmusic-logo, ytmusic-nav-bar ytmusic-logo, ytmusic-nav-bar .left-content a[href="/"], ytm-home-logo, a#home-icon, ytm-mobile-topbar-renderer ytm-home-logo, ytm-mobile-topbar-renderer a[href="/"], ytm-topbar-logo-renderer, ytd-topbar-logo-renderer, #SIvCob, .uU7dJb, .o3j99.c93Gbe, ins.adsbygoogle, [id*="google_ads"], [id^="div-gpt-ad"], [id^="taboola-"], [id^="outbrain_widget_"], [id*="ad-banner"], [id*="ad_banner"], [class*="ad-banner"], [class*="ad_banner"], [class*="popup-ad"], [class*="popunder"], [class*="interstitial"], [class*="overlay-ad"], [class*="sticky-ad"], [class*="floating-ad"], [class*="adsbox"], [data-ad-slot], [data-ad-client], [data-ad], [data-ad-id], [data-ad-unit], [data-banner], [data-spot], [data-zone], [data-ts], [data-exo], [data-zoneid], [class*="ad-spot"], [class*="adspot"], [class*="ad_spot"], [class*="ad-container"], [class*="ad_container"], [class*="ad-wrapper"], [class*="ad_wrapper"], [class*="ad_block"], [class*="ad-block"], [data-ad-template], [data-native-ad], [data-promo], [class*="native-widget"], [class*="native_widget"], [class*="ad-widget"], [class*="ad_widget"], [class*="ad-template"], [class*="ad-box"], [class*="ad_box"], [class*="ad-card"], [class*="ad_card"], [class*="ad-list"], [class*="ad-grid"], [class*="ad-row"], [class*="ad-strip"], [class*="promo-card"], [class*="promo-box"], [class*="promo-grid"], [class*="promo-list"], [class*="promo-widget"], [class*="sponsored-content"], [class*="sponsored-box"], [class*="sponsored-widget"], [class*="sponsored-grid"], [class*="traffic-widget"], [class*="thumb-ad"], [class*="in-player-ad"], [class*="ad-badge"], [class*="ad-label"], .ima-ad-container, .vjs-ima3-ad-container, [class*="player-ad-overlay"], [class*="preroll-overlay"], [class*="overlay-banner"], [class*="xp-ad"], [class*="xp-preroll"], [class*="xplayer-ad"], [class*="spot-container"], [class*="xh-spot"], [data-spot-id], [data-role="spot"], a[href*="faphouse" i], a[href*="xhamsterlive" i], iframe[src*="ads"], iframe[src*="doubleclick"], iframe[src*="magsrv"], iframe[src*="exoclick"], iframe[src*="tsyndicate"], iframe[src*="realsrv"], iframe[src*="juicyads"], iframe[src*="trafficjunky"], iframe[id*="google_ads"], iframe[name*="google_ads"], a[href*="1xbet" i], a[href*="1xgames" i], a[href*="betway" i], a[href*="melbet" i], a[href*="parimatch" i], a[href*="stripchat" i], a[href*="chaturbate" i], a[href*="bongacams" i], a[href*="livejasmin" i], a[href*="camsoda" i], a[href*="xlovecam" i], a[href*="strpst" i], img[src*="1xbet" i], img[alt*="1xbet" i], div[style*="z-index: 2147483647"], div[style*="z-index:2147483647"] { display: none !important; } @supports selector(:has(*)) { ytd-guide-entry-renderer:has(a[title="Shorts"]), grid-shelf-view-model:has(a[href*="/shorts/"]), ytm-shelf-renderer:has(a[href*="/shorts/"]), ytm-horizontal-card-list-renderer:has(a[href*="/shorts/"]), ytm-rich-section-renderer:has(ytm-reel-shelf-renderer), ytm-rich-section-renderer:has(ytm-shorts-lockup-view-model), ytm-rich-section-renderer:has(ytm-shorts-lockup-view-model-v2), ytm-rich-section-renderer:has(shorts-lockup-view-model), ytm-rich-section-renderer:has(a[href*="/shorts/"]), ytm-video-with-context-renderer:has(a[href*="/shorts/"]), ytm-compact-video-renderer:has(a[href*="/shorts/"]), ytm-rich-item-renderer:has(a[href*="/shorts/"]), ytm-video-with-context-renderer:has([overlay-style="SHORTS"]), ytm-compact-video-renderer:has([overlay-style="SHORTS"]), ytm-pivot-bar-item-renderer:has(.pivot-shorts), ytm-pivot-bar-item-renderer:has([aria-label*="Shorts" i]) { display: none !important; } } ytmusic-nav-bar { background: #09090B !important; background-color: #09090B !important; height: 46px !important; min-height: 46px !important; padding-top: 0 !important; } ytm-mobile-topbar-renderer { height: 48px !important; min-height: 48px !important; padding-top: 0 !important; } html[dark] ytm-mobile-topbar-renderer { background: #09090B !important; background-color: #09090B !important; } html.melox-yt-watch ytm-mobile-topbar-renderer, html.melox-yt-watch #header-bar, html.melox-yt-watch header.mobile-topbar-header, html.melox-yt-watch ytm-header-bar { display: none !important; } html.melox-yt-watch body, html.melox-yt-watch ytm-app, html.melox-yt-watch ytm-app.sticky-player, html.melox-yt-watch #app, html.melox-yt-watch .page-container, html.melox-yt-watch ytm-watch, html.melox-yt-watch .watch-below-the-player, html.melox-yt-watch ytm-single-column-watch-next-results-renderer, html.melox-yt-watch ytm-slim-video-metadata-section-renderer { padding-top: 0px !important; } html.melox-yt-watch #player-container-id, html.melox-yt-watch .player-container.sticky-player { top: 0px !important; margin-top: 0px !important; z-index: 30 !important; } html.melox-yt-watch ytm-related-chip-cloud-renderer, html.melox-yt-watch ytm-watch ytm-feed-filter-chip-bar-renderer { position: static !important; top: auto !important; } ytmusic-app-layout > #nav-bar-background { background: #09090B !important; } ytmusic-app, ytmusic-app-layout { pointer-events: auto !important; }';
                   document.head.appendChild(st);
                 }
+                if (location.hostname.indexOf('hdplay4u') !== -1 && !document.getElementById('__melox_hdplay_css') && document.head) {
+                  var hst = document.createElement('style');
+                  hst.id = '__melox_hdplay_css';
+                  hst.textContent = 'footer, .footer, #footer, [role="contentinfo"], [class*="site-footer"], [class*="footer-"] { display: none !important; height: 0 !important; margin: 0 !important; padding: 0 !important; overflow: hidden !important; }';
+                  document.head.appendChild(hst);
+                }
                 function hideYouTubeShorts() {
+                  if (location.hostname.indexOf('hdplay4u') !== -1) {
+                    document.querySelectorAll('footer, .footer, #footer, [role="contentinfo"], [class*="site-footer"], [class*="footer-"]').forEach(function(el) {
+                      el.style.setProperty('display', 'none', 'important');
+                    });
+                    document.querySelectorAll('a, div, section').forEach(function(el) {
+                      var txt = (el.textContent || '').trim();
+                      if (txt.length < 280 && (/made with love by hdhub4u/i.test(txt) || /watch movies & series in hd/i.test(txt))) {
+                        el.style.setProperty('display', 'none', 'important');
+                      }
+                    });
+                  }
                   if (location.hostname.indexOf('google.') !== -1 && location.pathname === '/') {
                     document.querySelectorAll('#SIvCob, .uU7dJb, .o3j99.c93Gbe, [aria-label*="Trending" i]').forEach(function(el) {
                       el.style.display = 'none';
@@ -7508,6 +8133,10 @@ class BrowserActivity : AppCompatActivity() {
               }
               function notify(playingOverride, force) {
                 var info = getMeta(playingOverride);
+                if (location.hostname.indexOf('youtube.com') !== -1 && location.hostname !== 'music.youtube.com') {
+                  var isYtWatch = location.pathname.indexOf('/watch') === 0 || location.pathname.indexOf('/shorts/') === 0;
+                  if (!isYtWatch && !window.__meloxMiniLock) return;
+                }
                 var sig = info.playing + '|' + info.title + '|' + info.artist + '|' + info.art + '|' + info.durMs;
                 var posJump = (info.posMs >= 0 && lastSentPosMs >= 0) ? Math.abs(info.posMs - lastSentPosMs) > 4000 : (info.posMs >= 0 && lastSentPosMs < 0);
                 if (!force && sig === lastSig && !posJump) return;
@@ -7569,7 +8198,7 @@ class BrowserActivity : AppCompatActivity() {
         lastCacheTrimMs = now
         Thread {
             try {
-                val maxBytes = 15L * 1024L * 1024L // 15 MB strict cache cap
+                val maxBytes = 25L * 1024L * 1024L // 25 MB cache cap for faster repeat loads
                 val dataDir = File(applicationInfo.dataDir)
                 val cacheDirs = listOf(
                     cacheDir,
