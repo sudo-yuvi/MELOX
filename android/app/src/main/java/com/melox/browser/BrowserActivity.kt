@@ -5381,6 +5381,17 @@ class BrowserActivity : AppCompatActivity() {
             it.webView.resumeTimers()
             it.webView.evaluateJavascript("window.__meloxInBackground = false;", null)
         }
+        val pendingUrl = pendingUpdateApkUrl
+        if (pendingUrl != null) {
+            val pendingVer = pendingUpdateVersion
+            pendingUpdateApkUrl = null
+            pendingUpdateVersion = ""
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O || packageManager.canRequestPackageInstalls()) {
+                window.decorView.post {
+                    downloadAndInstallUpdate(pendingUrl, pendingVer)
+                }
+            }
+        }
     }
 
     override fun onPause() {
@@ -8656,9 +8667,14 @@ class BrowserActivity : AppCompatActivity() {
         return false
     }
 
+    private var pendingUpdateApkUrl: String? = null
+    private var pendingUpdateVersion: String = ""
+
     private fun downloadAndInstallUpdate(apkUrl: String, remoteVersion: String = "") {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !packageManager.canRequestPackageInstalls()) {
-            Toast.makeText(this, "Allow MELOX to install updates, then try again.", Toast.LENGTH_LONG).show()
+            pendingUpdateApkUrl = apkUrl
+            pendingUpdateVersion = remoteVersion
+            Toast.makeText(this, "Turn on \"Allow from this source\", then press Back to continue updating.", Toast.LENGTH_LONG).show()
             startActivity(
                 Intent(
                     Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
