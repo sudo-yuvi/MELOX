@@ -124,6 +124,7 @@ class BrowserActivity : AppCompatActivity() {
         private const val HOME_URL = "https://music.youtube.com/"
         private const val YOUTUBE_URL = "https://m.youtube.com/"
         private const val SPOTIFY_URL = "https://open.spotify.com/"
+        private const val HDHUB_URL = "https://hdplay4u.net/"
         private const val NEW_TAB_URL = "https://www.google.com/"
         private const val UPDATE_JSON_URL =
             "https://raw.githubusercontent.com/sudo-yuvi/MELOX/main/version.json"
@@ -923,6 +924,10 @@ class BrowserActivity : AppCompatActivity() {
         findViewById<View>(R.id.cardSpotify).setOnClickListener {
             openFromHome(SPOTIFY_URL, showToolbar = false, modeHomeUrl = SPOTIFY_URL)
         }
+        findViewById<View>(R.id.cardHdHub)?.setOnClickListener {
+            openFromHome(HDHUB_URL, showToolbar = false, modeHomeUrl = HDHUB_URL)
+        }
+        loadHdHubHomeLogo()
         findViewById<View>(R.id.cardNewTab).setOnClickListener {
             showAddHomeShortcutDialog()
         }
@@ -2601,43 +2606,81 @@ class BrowserActivity : AppCompatActivity() {
         updateTabBadge()
     }
 
+    private fun loadHdHubHomeLogo() {
+        val imgView = findViewById<ImageView>(R.id.imgHdHubLogo) ?: return
+        val fallback = findViewById<TextView>(R.id.tvHdHubFallback)
+        thread {
+            val candidates = listOf(
+                "https://hdplay4u.net/apple-touch-icon.png",
+                "https://www.google.com/s2/favicons?sz=256&domain=hdplay4u.net",
+                "https://icon.horse/icon/hdplay4u.net",
+                "https://icons.duckduckgo.com/ip3/hdplay4u.net.ico"
+            )
+            var bmp: android.graphics.Bitmap? = null
+            for (c in candidates) {
+                try {
+                    val conn = java.net.URL(c).openConnection() as java.net.HttpURLConnection
+                    conn.connectTimeout = 5000
+                    conn.readTimeout = 5000
+                    conn.setRequestProperty("User-Agent", "Mozilla/5.0")
+                    conn.connect()
+                    if (conn.responseCode in 200..299) {
+                        val decoded = android.graphics.BitmapFactory.decodeStream(conn.inputStream)
+                        if (decoded != null && decoded.width >= 16 && decoded.height >= 16) {
+                            bmp = decoded
+                            conn.disconnect()
+                            break
+                        }
+                    }
+                    conn.disconnect()
+                } catch (_: Exception) {}
+            }
+            if (bmp != null) {
+                val finalBmp = bmp
+                runOnUiThread {
+                    imgView.setImageBitmap(finalBmp)
+                    imgView.outlineProvider = object : android.view.ViewOutlineProvider() {
+                        override fun getOutline(view: View, outline: android.graphics.Outline) {
+                            outline.setOval(0, 0, view.width, view.height)
+                        }
+                    }
+                    imgView.clipToOutline = true
+                    imgView.visibility = View.VISIBLE
+                    fallback?.visibility = View.GONE
+                }
+            }
+        }
+    }
+
     private fun renderHomeCustomShortcuts() {
         val scroll = findViewById<android.widget.HorizontalScrollView>(R.id.homeCustomShortcutsScroll) ?: return
         val row = findViewById<LinearLayout>(R.id.homeCustomShortcutsRow) ?: return
         row.removeAllViews()
         val prefs = getSharedPreferences("melox_home_shortcuts", MODE_PRIVATE)
-        if (!prefs.getBoolean("seeded_hdplay4u", false)) {
-            val initRaw = prefs.getString("items", "[]") ?: "[]"
-            val initArr = try { JSONArray(initRaw) } catch (_: Exception) { JSONArray() }
-            var alreadyExists = false
-            for (k in 0 until initArr.length()) {
-                val u = initArr.optJSONObject(k)?.optString("url").orEmpty().trim().trimEnd('/').lowercase()
-                if (u == "https://hdplay4u.net") {
-                    alreadyExists = true
-                    break
-                }
-            }
-            if (!alreadyExists) {
-                initArr.put(JSONObject().apply {
-                    put("name", "HDPlay4U")
-                    put("url", "https://hdplay4u.net/")
-                })
-            }
-            prefs.edit()
-                .putString("items", initArr.toString())
-                .putBoolean("seeded_hdplay4u", true)
-                .apply()
-        }
         val raw = prefs.getString("items", "[]") ?: "[]"
         val arr = try { JSONArray(raw) } catch (_: Exception) { JSONArray() }
-        if (arr.length() == 0) {
-            scroll.visibility = View.GONE
-            return
+        // Keep HDHUB only in the main default row next to Spotify (no duplicate below)
+        val filtered = JSONArray()
+        var removedDup = false
+        for (k in 0 until arr.length()) {
+            val item = arr.optJSONObject(k) ?: continue
+            val u = item.optString("url").trim().trimEnd('/').lowercase()
+            if (u == "https://hdplay4u.net") {
+                removedDup = true
+                continue
+            }
+            filtered.put(item)
+        }
+        if (removedDup) {
+            prefs.edit().putString("items", filtered.toString()).apply()
         }
         scroll.visibility = View.VISIBLE
+        if (filtered.length() == 0) {
+            return
+        }
         val dp = resources.displayMetrics.density
-        for (i in 0 until arr.length()) {
-            val obj = arr.optJSONObject(i) ?: continue
+        for (i in 0 until filtered.length()) {
+            val obj = filtered.optJSONObject(i) ?: continue
             val sUrl = obj.optString("url").trim()
             if (sUrl.isEmpty()) continue
             val sName = obj.optString("name").trim().ifEmpty {

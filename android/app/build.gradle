@@ -12,8 +12,8 @@ android {
         applicationId "com.melox.browser"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 12
-        versionName "0.4.1"
+        versionCode 13
+        versionName "0.4.2"
         resConfigs "en"
     }
 

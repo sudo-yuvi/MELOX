@@ -1,5 +1,5 @@
 {
-  "version": "0.4.1",
+  "version": "0.4.2",
   "apkUrl": "https://github.com/sudo-yuvi/MELOX/releases/latest/download/MELOX.apk",
-  "notes": "Fresh search experience, saved tabs across restarts, smoother loading, Spotify & YT Music fixes, and faster performance."
+  "notes": "Default HDHUB shortcut next to Spotify, cleaner Melox Search shortcuts with HD logos & long-press menu, bolder sleep timer scroll sound, improved YT Music back & pause stability, longer pull-to-refresh, and faster 25 MB cache."
 }
