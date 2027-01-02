@@ -5,7 +5,7 @@
 <h1 align="center">Melox Player</h1>
 
 <p align="center">
-  Ad-free <strong>YT Music</strong>, <strong>YouTube</strong> (no Shorts + floating mini-player), <strong>Spotify</strong>, &amp; private multi-tab browsing for <strong>Android (Less than 1 MB APK)</strong>.
+  Ad-free <strong>YT Music</strong>, <strong>YouTube</strong> (no Shorts + floating mini-player), <strong>Spotify</strong>, &amp; private multi-tab browsing for <strong>Android (1 MB APK)</strong>.
 </p>
 
 <p align="center">
@@ -30,7 +30,7 @@
 - **Full-Screen History, Downloads &amp; Bookmarks:** Dark full-screen view with search, date grouping, History delete options (**Last 1 Hour**, **Last 24 Hours**, **Delete All**), and live download stats (`%`, `MB/GB`, `KB/s`–`MB/s`).
 - **Auto 25 MB Safe Cache Cap:** Automatically trims oversized temporary WebView cache for faster repeat loads while keeping your **logins, cookies, history, bookmarks, local library, and downloads 100% safe**.
 - **100% Privacy-First:** Zero personal data is collected, tracked, or stored on any server; all browsing data stays locally on your device.
-- **Ultra-Light Native APK (~0.82 MB / Less than 1 MB):** Built in native Kotlin using Android's system `WebView` with R8 release minification and resource shrinking.
+- **Ultra-Light Native APK (~1 MB):** Built in native Kotlin using Android's system `WebView` with R8 release minification and resource shrinking.
 - **Themed 1-Click In-App Update:** Checks [`version.json`](./version.json) on launch, shows a Melox dark-themed update card with release notes and live download progress (`%`, `KB / Total KB`), and launches the Android installer directly.
 
 ---
@@ -72,7 +72,7 @@
 
 ## How to Install
 
-### Android (`MELOX.apk` — Less than 1 MB / ~0.82 MB)
+### Android (`MELOX.apk` — ~1 MB)
 1. Download **`MELOX.apk`** from the [Landing Page](https://melox-gules.vercel.app/) or [Latest GitHub Release](https://github.com/sudo-yuvi/MELOX/releases/latest/download/MELOX.apk).
 2. Open the downloaded APK on your Android 8+ device and allow **Install unknown apps** for your browser if prompted.
 3. If Google Play Protect shows an unrecognized-app prompt for the sideloaded APK, tap **Install anyway** to complete installation.

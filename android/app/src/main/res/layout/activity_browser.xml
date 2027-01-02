@@ -36,8 +36,10 @@
                 android:padding="24dp">
 
                 <ImageView
+                    android:id="@+id/homeMeloxLogo"
                     android:layout_width="62dp"
                     android:layout_height="62dp"
+                    android:layout_marginTop="56dp"
                     android:contentDescription="Melox Player Logo"
                     android:src="@mipmap/ic_launcher" />
 
@@ -326,6 +328,13 @@
 
                 </LinearLayout>
             </ScrollView>
+
+            <com.melox.browser.HomeCatView
+                android:id="@+id/homeCatView"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:elevation="12dp"
+                android:translationZ="20dp" />
 
             <TextView
                 android:id="@+id/btnHomeLegal"
