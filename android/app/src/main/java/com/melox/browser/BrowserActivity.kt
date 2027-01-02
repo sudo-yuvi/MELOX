@@ -6191,19 +6191,16 @@ class BrowserActivity : AppCompatActivity() {
               if (location.hostname.indexOf('youtube.com') !== -1 && !window.__meloxYtmTouchGuard) {
                 window.__meloxYtmTouchGuard = true;
                 var isYtmOnly = (location.hostname === 'music.youtube.com');
-                var ytmMoveThreshSq = isYtmOnly ? 36 : 196;
+                var ytmMoveThreshSq = isYtmOnly ? 100 : 196;
                 var ytmStartX = 0, ytmStartY = 0, ytmMoved = false, ytmStartAt = 0, ytmWasScrolling = false;
                 window.__meloxYtmLastScrollAt = 0;
-                window.__meloxYtmScrollBlockUntil = 0;
                 window.addEventListener('touchstart', function(ev) {
                   if (ev.touches && ev.touches.length === 1) {
                     ytmStartX = ev.touches[0].clientX;
                     ytmStartY = ev.touches[0].clientY;
                     ytmStartAt = Date.now();
                     ytmMoved = false;
-                    ytmWasScrolling = isYtmOnly
-                      ? (Date.now() < window.__meloxYtmScrollBlockUntil)
-                      : ((Date.now() - window.__meloxYtmLastScrollAt) < 100);
+                    ytmWasScrolling = (Date.now() - window.__meloxYtmLastScrollAt) < (isYtmOnly ? 120 : 100);
                   }
                 }, { capture: true, passive: true });
                 window.addEventListener('touchmove', function(ev) {
@@ -6213,27 +6210,20 @@ class BrowserActivity : AppCompatActivity() {
                     if (dx * dx + dy * dy > ytmMoveThreshSq) {
                       ytmMoved = true;
                       window.__meloxYtmLastScrollAt = Date.now();
-                      if (isYtmOnly) window.__meloxYtmScrollBlockUntil = Date.now() + 180;
                     }
                   }
                 }, { capture: true, passive: true });
                 window.addEventListener('touchcancel', function() {
-                  if (isYtmOnly) {
-                    ytmMoved = true;
-                    window.__meloxYtmScrollBlockUntil = Date.now() + 150;
-                  }
+                  ytmMoved = true;
                 }, { capture: true, passive: true });
                 window.addEventListener('scroll', function() {
                   window.__meloxYtmLastScrollAt = Date.now();
-                  if (isYtmOnly) window.__meloxYtmScrollBlockUntil = Date.now() + 180;
                 }, { capture: true, passive: true });
                 window.addEventListener('click', function(ev) {
                   var tgt = ev.target;
                   if (tgt && tgt.closest && tgt.closest('ytmusic-nav-bar, ytmusic-player-bar, ytmusic-pivot-bar-renderer, ytm-mobile-topbar-renderer, ytm-pivot-bar-renderer, #player-container-id, .ytp-chrome-bottom')) return;
                   var heldMs = ytmStartAt > 0 ? (Date.now() - ytmStartAt) : 100;
-                  var badHold = isYtmOnly ? (heldMs > 600) : (heldMs > 850);
-                  var scrollBlocked = isYtmOnly ? (Date.now() < window.__meloxYtmScrollBlockUntil || ytmWasScrolling) : ytmWasScrolling;
-                  if (ytmMoved || scrollBlocked || badHold) {
+                  if (ytmMoved || ytmWasScrolling || heldMs > 750) {
                     if (ev.cancelable) ev.preventDefault();
                     ev.stopPropagation();
                     ev.stopImmediatePropagation();
@@ -7077,7 +7067,7 @@ class BrowserActivity : AppCompatActivity() {
                   window.addEventListener('focusout', function() { setTimeout(reportTopBarState, 120); }, true);
                 }
                 reportTopBarState();
-                if (!window.__meloxMutationObs && document.documentElement) {
+                if (!window.__meloxMutationObs && document.documentElement && location.hostname !== 'music.youtube.com') {
                   window.__meloxMutationObs = true;
                   var obsTimer = null;
                   new MutationObserver(function() {
@@ -7090,13 +7080,18 @@ class BrowserActivity : AppCompatActivity() {
                     }, 450);
                   }).observe(document.documentElement, { childList: true, subtree: true });
                 }
-                setInterval(function() {
-                  if (!window.__meloxShieldsEnabled) return;
-                  if ((Date.now() - (window.__meloxYtmLastScrollAt || 0)) < 300) return;
-                  hideYouTubeShorts();
-                  reportTopBarState();
-                }, 2000);
-                setInterval(function() {
+                if (!window.__meloxMainIntervalsStarted) {
+                  window.__meloxMainIntervalsStarted = true;
+                  setInterval(function() {
+                    if (!window.__meloxShieldsEnabled) return;
+                    if ((Date.now() - (window.__meloxYtmLastScrollAt || 0)) < 300) return;
+                    hideYouTubeShorts();
+                    reportTopBarState();
+                  }, location.hostname === 'music.youtube.com' ? 4000 : 2000);
+                }
+                if (!window.__meloxAdIntervalsStarted) {
+                  window.__meloxAdIntervalsStarted = true;
+                  setInterval(function() {
                   if (!window.__meloxShieldsEnabled) return;
                   var player = document.querySelector('#movie_player');
                   var v = document.querySelector('video');
@@ -7202,7 +7197,8 @@ class BrowserActivity : AppCompatActivity() {
                       window.__meloxMutedSpAd = false;
                     }
                   }
-                }, 250);
+                  }, 500);
+                }
               }
             })();
         """.trimIndent()
